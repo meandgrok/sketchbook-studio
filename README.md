@@ -12,6 +12,8 @@ Phosphor ink on a dark terminal page, detective's ink on sepia paper, black
 on cream in a light theme — the strokes themselves stay colorless, so the
 same sketch repaints when the environment changes.
 
+![SKETCHBOOK with a hand-drawn "Sunny hills" sketch: sun, birds, a flower, hills, and waves](screenshot.png)
+
 Port: **43251** (loopback only, `127.0.0.1`). Never the LAN.
 
 ## Quick start
