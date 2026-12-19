@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+  <title>SKETCHBOOK</title>
+  <link rel="stylesheet" href="app.css">
+  <script src="http://127.0.0.1:43170/skins/dsc-load.js" data-rom="cc.skb" data-pick></script>
+</head>
+<body>
+  <header class="dex-shell" data-deck-chrome data-deck-drag data-deck-drag-root data-deck-controls="min,max,close">
+    <span class="dex-shell-spine" aria-hidden="true"></span>
+    <span class="chip skb-chip dex-shell-chip" data-deck-menu title="Menu">cc.skb</span>
+    <span class="title dex-shell-mark" id="capMark" data-shell-stamp="SKETCHBOOK"><span class="dex-shell-title" id="capTitle">SKETCHBOOK</span></span>
+    <span class="spacer"></span>
+    <span class="dex-shell-tape" aria-hidden="true"></span>
+    <div data-deck-window-controls></div>
+  </header>
+
+  <div class="app" id="app">
+    <aside class="shelf" id="shelf" aria-label="Sketches">
+      <div class="shelf-head">
+        <button type="button" class="primary" id="btnNew" title="New sketch">New</button>
+        <input type="search" id="shelfSearch" placeholder="Find a sketch" autocomplete="off" spellcheck="false">
+      </div>
+      <ul class="sketch-list" id="sketchList"></ul>
+    </aside>
+
+    <main class="stage">
+      <div class="toolbar" id="toolbar" role="toolbar" aria-label="Sketch tools">
+        <div class="tool-group" role="group" aria-label="Tool">
+          <button type="button" class="tool on" id="btnPen" data-tool="pen" title="Pen (P)">Pen</button>
+          <button type="button" class="tool" id="btnEraser" data-tool="eraser" title="Eraser (E)">Eraser</button>
+          <button type="button" class="tool" id="btnLine" data-tool="line" title="Line (L), Shift snaps 15°">Line</button>
+          <button type="button" class="tool" id="btnBox" data-tool="box" title="Box (B), Shift for a square; corners stay editable">Box</button>
+          <button type="button" class="tool" id="btnEllipse" data-tool="ellipse" title="Ellipse (C), Shift for a circle; handles to skew and rotate">Circle</button>
+          <button type="button" class="tool" id="btnFill" data-tool="fill" title="Fill (F) a closed shape or a freehand region">Fill</button>
+          <button type="button" class="tool" id="btnSelect" data-tool="select" title="Select and edit (V)">Select</button>
+        </div>
+        <div class="tool-group" role="group" aria-label="Ink weight">
+          <button type="button" class="tool" id="btnFaint" aria-pressed="false" title="Faint ink for notes">Faint</button>
+          <button type="button" class="tool" id="btnAccent" aria-pressed="false" title="Accent ink">Accent</button>
+        </div>
+        <div class="tool-group" role="group" aria-label="Nib size">
+          <button type="button" class="tool nib" data-nib="1" title="Thin nib ([)">·</button>
+          <button type="button" class="tool nib on" data-nib="2" title="Medium nib">•</button>
+          <button type="button" class="tool nib" data-nib="3" title="Thick nib (])">●</button>
+        </div>
+        <label class="stab" title="Stroke stabilizer">
+          <span>Smooth</span>
+          <input type="range" id="stabilize" min="0" max="90" value="45" step="5">
+        </label>
+        <div class="tool-group" role="group" aria-label="Paper">
+          <button type="button" class="tool" id="btnPaper" title="Cycle paper (G)">Paper</button>
+        </div>
+        <div class="tool-group" role="group" aria-label="History">
+          <button type="button" class="tool" id="btnUndo" title="Undo (Ctrl+Z)">Undo</button>
+          <button type="button" class="tool" id="btnRedo" title="Redo (Ctrl+Y)">Redo</button>
+          <button type="button" class="tool danger" id="btnClear" title="Clear this page">Clear</button>
+        </div>
+        <div class="tool-group grow" role="group" aria-label="Export">
+          <button type="button" class="tool" id="btnExport" title="Export SVG or PNG">Export</button>
+        </div>
+        <span class="status" id="status" role="status"></span>
+      </div>
+
+      <div class="paper-wrap" id="paperWrap">
+        <canvas id="paper" width="1200" height="800" aria-label="Sketch paper"></canvas>
+      </div>
+    </main>
+  </div>
+
+  <dialog id="nameDlg">
+    <form method="dialog" id="nameForm">
+      <p class="dlg-title" id="nameDlgTitle">Rename</p>
+      <label>Name <input id="nameInput" type="text" maxlength="80" autocomplete="off" spellcheck="false"></label>
+      <p class="dlg-hint" id="nameHint" hidden>Leave blank for Untitled.</p>
+      <div class="dlg-row">
+        <button type="button" class="ghost" id="nameCancel" value="cancel">Cancel</button>
+        <button type="submit" id="nameOk" value="ok">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="confirmDlg">
+    <form method="dialog" id="confirmForm">
+      <p class="dlg-title" id="confirmTitle">Are you sure?</p>
+      <p class="dlg-note" id="confirmNote"></p>
+      <div class="dlg-row">
+        <button type="button" class="ghost" id="confirmCancel" value="cancel">Cancel</button>
+        <button type="submit" class="danger" id="confirmOk" value="ok">Delete</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="exportDlg">
+    <form method="dialog" id="exportForm">
+      <p class="dlg-title">Export</p>
+      <fieldset>
+        <legend>File</legend>
+        <label><input type="radio" name="fmt" value="svg" checked> SVG (vector)</label>
+        <label><input type="radio" name="fmt" value="png"> PNG</label>
+      </fieldset>
+      <fieldset id="pngScale">
+        <legend>PNG size</legend>
+        <label><input type="radio" name="scale" value="1" checked> 1×</label>
+        <label><input type="radio" name="scale" value="2"> 2×</label>
+        <label><input type="radio" name="scale" value="4"> 4×</label>
+      </fieldset>
+      <fieldset>
+        <legend>Look</legend>
+        <label><input type="radio" name="style" value="themed" checked> As themed (this paper and ink)</label>
+        <label><input type="radio" name="style" value="plain"> Plain (black ink, transparent)</label>
+      </fieldset>
+      <div class="dlg-row wrap">
+        <button type="button" class="ghost" id="exportCancel">Cancel</button>
+        <button type="button" class="ghost" id="exportCopy">Copy PNG</button>
+        <button type="submit" id="exportSave">Save and download</button>
+      </div>
+      <ul class="export-list" id="exportList"></ul>
+    </form>
+  </dialog>
+
+  <script src="freehand.js"></script>
+  <script src="stroke.js"></script>
+  <script src="shapes.js"></script>
+  <script src="theme.js"></script>
+  <script src="export.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

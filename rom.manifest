@@ -1,0 +1,18 @@
+{
+  "title": "SKETCHBOOK",
+  "sku": "cc.skb",
+  "id": "cc.skb",
+  "profile": "desk",
+  "width": 1100,
+  "height": 760,
+  "debug": false,
+  "port": 43251,
+  "spawn": [
+    "python",
+    "prod\\skb_sys\\server.py"
+  ],
+  "description": "A pocket sketchbook. One good pen with pressure and smoothing, themed paper and ink, SVG and PNG export. This computer only.",
+  "producer_id": "cc",
+  "producer": "CC",
+  "producer_chip": "cc"
+}

@@ -1,0 +1,330 @@
+/* SKETCHBOOK · cc.skb · colorless stroke model and undo/redo.
+ * A stroke stores points + pressure + tool + weight. Color comes from the
+ * current skin at paint/export time, never from the file.
+ */
+(function (root) {
+  "use strict";
+
+  var TOOLS = { pen: 1, eraser: 1 };
+  var WEIGHTS = { ink: 1, faint: 1, accent: 1 };
+  var PAPERS = { plain: 1, dots: 1, grid: 1, lines: 1 };
+  var NIBS = { 1: 2.2, 2: 4.5, 3: 9 };
+  var MAX_HISTORY = 80;
+
+  function uid(prefix) {
+    prefix = prefix || "s";
+    var a = Math.random().toString(16).slice(2, 10);
+    var b = Date.now().toString(16).slice(-6);
+    return prefix + "-" + b + a;
+  }
+
+  function nowIso() {
+    return new Date().toISOString();
+  }
+
+  function clampNib(n) {
+    n = parseInt(n, 10);
+    return n === 1 || n === 3 ? n : 2;
+  }
+
+  function nibSize(n) {
+    return NIBS[clampNib(n)] || NIBS[2];
+  }
+
+  function cleanPaper(p) {
+    p = String(p || "plain").toLowerCase();
+    return PAPERS[p] ? p : "plain";
+  }
+
+  function cleanTool(t) {
+    t = String(t || "pen").toLowerCase();
+    return TOOLS[t] ? t : "pen";
+  }
+
+  function cleanWeight(w) {
+    w = String(w || "ink").toLowerCase();
+    return WEIGHTS[w] ? w : "ink";
+  }
+
+  function cleanPoint(raw) {
+    var x, y, pr;
+    if (!raw) return null;
+    if (Array.isArray(raw)) {
+      x = +raw[0]; y = +raw[1]; pr = raw.length > 2 ? +raw[2] : 0.5;
+    } else {
+      x = +raw.x; y = +raw.y; pr = raw.pressure == null ? 0.5 : +raw.pressure;
+    }
+    if (!isFinite(x) || !isFinite(y)) return null;
+    if (!isFinite(pr)) pr = 0.5;
+    if (pr < 0) pr = 0;
+    if (pr > 1) pr = 1;
+    return [Math.round(x * 100) / 100, Math.round(y * 100) / 100, Math.round(pr * 1000) / 1000];
+  }
+
+  function cleanStroke(raw) {
+    if (!raw || typeof raw !== "object") return null;
+    var pts = Array.isArray(raw.points) ? raw.points : [];
+    var out = [];
+    var i, p;
+    for (i = 0; i < pts.length; i++) {
+      p = cleanPoint(pts[i]);
+      if (p) out.push(p);
+    }
+    if (!out.length) return null;
+    return {
+      id: String(raw.id || uid("st")),
+      tool: cleanTool(raw.tool),
+      weight: cleanWeight(raw.weight),
+      nib: clampNib(raw.nib || raw.size),
+      points: out
+    };
+  }
+
+  function emptyDoc(partial) {
+    partial = partial || {};
+    var created = partial.created || nowIso();
+    return {
+      version: 1,
+      id: String(partial.id || uid("skb")),
+      title: String(partial.title || "Untitled").slice(0, 80) || "Untitled",
+      created: created,
+      modified: partial.modified || created,
+      paper: cleanPaper(partial.paper),
+      strokes: [],
+      shapes: []
+    };
+  }
+
+  function loadDoc(raw) {
+    if (typeof raw === "string") {
+      try { raw = JSON.parse(raw); } catch (err) { return null; }
+    }
+    if (!raw || typeof raw !== "object") return null;
+    var doc = emptyDoc(raw);
+    var strokes = Array.isArray(raw.strokes) ? raw.strokes : [];
+    var i, s;
+    for (i = 0; i < strokes.length; i++) {
+      s = cleanStroke(strokes[i]);
+      if (s) doc.strokes.push(s);
+    }
+    var sh = (typeof root !== "undefined" && root.SKBShapes) ? root.SKBShapes
+      : (typeof require === "function" ? (function () { try { return require("./shapes.js"); } catch (e) { return null; } })() : null);
+    var shapes = Array.isArray(raw.shapes) ? raw.shapes : [];
+    doc.shapes = [];
+    if (sh && sh.cleanShape) {
+      var k, g;
+      for (k = 0; k < shapes.length; k++) {
+        g = sh.cleanShape(shapes[k]);
+        if (g) doc.shapes.push(g);
+      }
+    }
+    return doc;
+  }
+
+  function cloneDoc(doc) {
+    return loadDoc(JSON.stringify(doc));
+  }
+
+  function boundsOf(doc, pad) {
+    pad = pad == null ? 24 : pad;
+    var strokes = (doc && doc.strokes) || [];
+    var minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    var i, j, p, pts;
+    for (i = 0; i < strokes.length; i++) {
+      if (strokes[i].tool === "eraser") continue;
+      pts = strokes[i].points || [];
+      for (j = 0; j < pts.length; j++) {
+        p = pts[j];
+        if (p[0] < minX) minX = p[0];
+        if (p[1] < minY) minY = p[1];
+        if (p[0] > maxX) maxX = p[0];
+        if (p[1] > maxY) maxY = p[1];
+      }
+    }
+    var shapes = (doc && doc.shapes) || [];
+    for (i = 0; i < shapes.length; i++) {
+      var acc = { minX: minX, minY: minY, maxX: maxX, maxY: maxY };
+      var shLib = (typeof root !== "undefined" && root.SKBShapes) ? root.SKBShapes
+        : (typeof require === "function" ? (function () { try { return require("./shapes.js"); } catch (e) { return null; } })() : null);
+      if (shLib && shLib.shapeBounds) acc = shLib.shapeBounds(shapes[i], acc);
+      minX = acc.minX; minY = acc.minY; maxX = acc.maxX; maxY = acc.maxY;
+    }
+    if (!isFinite(minX)) return { x: 0, y: 0, w: 1, h: 1, empty: true, pad: pad };
+    return {
+      x: minX - pad,
+      y: minY - pad,
+      w: Math.max(1, (maxX - minX) + pad * 2),
+      h: Math.max(1, (maxY - minY) + pad * 2),
+      empty: false,
+      pad: pad
+    };
+  }
+
+  function pointNearSegment(px, py, ax, ay, bx, by, rad) {
+    var abx = bx - ax, aby = by - ay;
+    var len2 = abx * abx + aby * aby;
+    var t = 0;
+    if (len2 > 0) t = ((px - ax) * abx + (py - ay) * aby) / len2;
+    if (t < 0) t = 0;
+    else if (t > 1) t = 1;
+    var x = ax + abx * t, y = ay + aby * t;
+    var dx = px - x, dy = py - y;
+    return dx * dx + dy * dy <= rad * rad;
+  }
+
+  function strokeHitsEraser(stroke, eraser, radius) {
+    var a = stroke.points || [], b = eraser.points || [];
+    if (!a.length || !b.length) return false;
+    var i, j, p, q, r;
+    var rad = radius || Math.max(nibSize(eraser.nib), nibSize(stroke.nib)) * 0.7;
+    // Point-vs-point first (dabs).
+    for (i = 0; i < a.length; i++) {
+      for (j = 0; j < b.length; j++) {
+        p = a[i]; q = b[j];
+        r = rad + (q[2] || 0.5) * nibSize(eraser.nib) * 0.4;
+        if ((p[0] - q[0]) * (p[0] - q[0]) + (p[1] - q[1]) * (p[1] - q[1]) <= r * r) return true;
+      }
+    }
+    if (a.length < 2 || b.length < 2) return false;
+    for (i = 1; i < a.length; i++) {
+      for (j = 1; j < b.length; j++) {
+        if (pointNearSegment(a[i][0], a[i][1], b[j - 1][0], b[j - 1][1], b[j][0], b[j][1], rad)) return true;
+        if (pointNearSegment(b[j][0], b[j][1], a[i - 1][0], a[i - 1][1], a[i][0], a[i][1], rad)) return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Apply a finished eraser stroke: drop any pen stroke it touches.
+   * Partial erase: split a hit stroke into leftover runs of points
+   * that stayed outside the eraser radius.
+   */
+  function applyEraser(strokes, eraser, partial) {
+    var out = [];
+    var i, s;
+    var rad = nibSize(eraser.nib) * 0.85;
+    for (i = 0; i < strokes.length; i++) {
+      s = strokes[i];
+      if (s.tool === "eraser" || !strokeHitsEraser(s, eraser, rad * 1.2)) {
+        if (s.tool !== "eraser") out.push(s);
+        continue;
+      }
+      if (!partial) continue;
+      var chunks = splitAwayFromEraser(s, eraser, rad);
+      Array.prototype.push.apply(out, chunks);
+    }
+    return out;
+  }
+
+  function splitAwayFromEraser(stroke, eraser, rad) {
+    var pts = stroke.points || [];
+    var keep = [];
+    var i, p, hit, chunk, j, q, r, k;
+    var epts = eraser.points || [];
+    function erased(pt) {
+      for (j = 0; j < epts.length; j++) {
+        q = epts[j];
+        r = rad + (q[2] || 0.5) * nibSize(eraser.nib) * 0.35;
+        if ((pt[0] - q[0]) * (pt[0] - q[0]) + (pt[1] - q[1]) * (pt[1] - q[1]) <= r * r) return true;
+      }
+      return false;
+    }
+    chunk = [];
+    for (i = 0; i < pts.length; i++) {
+      p = pts[i];
+      hit = erased(p);
+      if (!hit) chunk.push(p);
+      else if (chunk.length) {
+        if (chunk.length >= 1) {
+          keep.push(chunk);
+        }
+        chunk = [];
+      }
+    }
+    if (chunk.length) keep.push(chunk);
+    var out = [];
+    for (k = 0; k < keep.length; k++) {
+      if (keep[k].length < 1) continue;
+      out.push({
+        id: uid("st"),
+        tool: stroke.tool,
+        weight: stroke.weight,
+        nib: stroke.nib,
+        points: keep[k].slice()
+      });
+    }
+    return out;
+  }
+
+  function History(limit) {
+    this.limit = limit || MAX_HISTORY;
+    this.stack = [];
+    this.index = -1;
+  }
+
+  History.prototype.seed = function (doc) {
+    this.stack = [cloneDoc(doc)];
+    this.index = 0;
+  };
+
+  History.prototype.push = function (doc) {
+    var next = cloneDoc(doc);
+    if (!next) return;
+    if (this.index < this.stack.length - 1) {
+      this.stack = this.stack.slice(0, this.index + 1);
+    }
+    var cur = this.stack[this.index];
+    if (cur && JSON.stringify(cur.strokes) === JSON.stringify(next.strokes) &&
+        JSON.stringify(cur.shapes || []) === JSON.stringify(next.shapes || []) &&
+        cur.paper === next.paper && cur.title === next.title) {
+      return;
+    }
+    this.stack.push(next);
+    if (this.stack.length > this.limit) {
+      this.stack.shift();
+    }
+    this.index = this.stack.length - 1;
+  };
+
+  History.prototype.canUndo = function () { return this.index > 0; };
+  History.prototype.canRedo = function () { return this.index >= 0 && this.index < this.stack.length - 1; };
+
+  History.prototype.undo = function () {
+    if (!this.canUndo()) return null;
+    this.index -= 1;
+    return cloneDoc(this.stack[this.index]);
+  };
+
+  History.prototype.redo = function () {
+    if (!this.canRedo()) return null;
+    this.index += 1;
+    return cloneDoc(this.stack[this.index]);
+  };
+
+  var api = {
+    TOOLS: TOOLS,
+    WEIGHTS: WEIGHTS,
+    PAPERS: PAPERS,
+    NIBS: NIBS,
+    uid: uid,
+    nowIso: nowIso,
+    clampNib: clampNib,
+    nibSize: nibSize,
+    cleanPaper: cleanPaper,
+    cleanTool: cleanTool,
+    cleanWeight: cleanWeight,
+    cleanPoint: cleanPoint,
+    cleanStroke: cleanStroke,
+    emptyDoc: emptyDoc,
+    loadDoc: loadDoc,
+    cloneDoc: cloneDoc,
+    boundsOf: boundsOf,
+    strokeHitsEraser: strokeHitsEraser,
+    applyEraser: applyEraser,
+    History: History
+  };
+
+  if (typeof module !== "undefined" && module.exports) module.exports = api;
+  else root.SKBStroke = api;
+})(typeof globalThis !== "undefined" ? globalThis : this);

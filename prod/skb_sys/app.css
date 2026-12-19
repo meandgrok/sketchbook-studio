@@ -1,0 +1,303 @@
+/* SKETCHBOOK · cc.skb
+   Baked DEX_DARK tokens are the fallback when dsc-load is not running.
+   Live skins overwrite --dex-* and the paper/ink follow them. */
+:root {
+  --dex-cap-h: 36px;
+  --dex-cap-bg: #0a0c12;
+  --dex-cap-ink: #d8dee8;
+  --dex-cap-rule: rgba(120, 140, 200, 0.35);
+  --dex-panel: #12151e;
+  --dex-panel-hi: #1c2030;
+  --dex-well: #0e1016;
+  --dex-paper: #12151e;
+  --dex-ink: #e4e8f0;
+  --dex-mute: #8b93a7;
+  --dex-accent: #6a8cff;
+  --dex-grid: rgba(106, 140, 255, 0.12);
+  --dex-ghost: rgba(216, 222, 232, 0.08);
+  --dex-ghost-rule: rgba(216, 222, 232, 0.18);
+  --dex-bad: #e07a7a;
+  --dex-radius: 10px;
+  --dex-font: "Segoe UI", system-ui, sans-serif;
+  --dex-font-chip: "Special Elite", "Courier New", monospace;
+  --dex-chip-ink: #0a0c12;
+  --skb-paper: var(--dex-paper, #12151e);
+  --skb-ink: var(--dex-ink, #e4e8f0);
+  --skb-faint: var(--dex-mute, #8b93a7);
+  --skb-grid: var(--dex-grid, rgba(106, 140, 255, 0.16));
+  --skb-glow: 0px;
+}
+
+* { box-sizing: border-box; }
+html, body {
+  margin: 0;
+  height: 100%;
+  background: var(--dex-well);
+  color: var(--dex-ink);
+  font: 13px/1.4 var(--dex-font);
+  overflow: hidden;
+}
+button, input, select { font: inherit; color: inherit; }
+
+.dex-shell {
+  height: var(--dex-cap-h);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 8px 0 10px;
+  background: var(--dex-cap-bg);
+  color: var(--dex-cap-ink);
+  border-bottom: 1px solid var(--dex-cap-rule);
+  user-select: none;
+}
+.dex-shell-spine, .dex-shell-tape { display: none; }
+.skb-chip, .chip {
+  font-family: var(--dex-font-chip);
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  background: var(--dex-accent);
+  color: var(--dex-chip-ink);
+  padding: 1px 7px;
+  border-radius: 4px;
+  cursor: default;
+}
+.title { font-weight: 650; letter-spacing: 0.04em; font-size: 12px; }
+.spacer { flex: 1; }
+
+.app {
+  display: flex;
+  height: calc(100% - var(--dex-cap-h));
+  min-height: 0;
+}
+
+.shelf {
+  width: 220px;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  background: var(--dex-panel);
+  border-right: 1px solid var(--dex-cap-rule);
+  min-height: 0;
+}
+.shelf-head {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+}
+.shelf-head .primary {
+  background: var(--dex-accent);
+  color: var(--dex-chip-ink);
+  border: 0;
+  border-radius: 6px;
+  padding: 6px 10px;
+  font-weight: 650;
+  cursor: pointer;
+}
+.shelf-head input[type="search"] {
+  background: var(--dex-well);
+  border: 1px solid var(--dex-ghost-rule);
+  border-radius: 6px;
+  padding: 6px 8px;
+  outline: none;
+}
+.shelf-head input[type="search"]:focus {
+  border-color: var(--dex-accent);
+}
+.sketch-list {
+  list-style: none;
+  margin: 0;
+  padding: 0 8px 12px;
+  overflow: auto;
+  flex: 1;
+}
+.sketch-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding: 7px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+  border: 1px solid transparent;
+}
+.sketch-list li:hover { background: var(--dex-ghost); }
+.sketch-list li.on {
+  background: var(--dex-panel-hi);
+  border-color: var(--dex-ghost-rule);
+}
+.sketch-list .name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+.sketch-list .when {
+  display: block;
+  width: 100%;
+  color: var(--dex-mute);
+  font-size: 11px;
+}
+.sketch-list .row-btns {
+  display: flex;
+  gap: 2px;
+}
+.sketch-list .row-btns button {
+  background: transparent;
+  border: 0;
+  color: var(--dex-mute);
+  cursor: pointer;
+  padding: 2px 5px;
+  border-radius: 4px;
+}
+.sketch-list .row-btns button:hover { background: var(--dex-ghost); color: var(--dex-ink); }
+
+.stage {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--dex-well);
+}
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  background: var(--dex-panel);
+  border-bottom: 1px solid var(--dex-cap-rule);
+  user-select: none;
+}
+.tool-group { display: flex; gap: 4px; align-items: center; }
+.tool-group.grow { margin-left: auto; }
+button.tool, button.ghost, button.danger, #exportSave, #nameOk, #confirmOk {
+  background: var(--dex-panel-hi);
+  color: var(--dex-ink);
+  border: 1px solid var(--dex-ghost-rule);
+  border-radius: 6px;
+  padding: 4px 8px;
+  font-size: 12px;
+  cursor: pointer;
+}
+button.tool:hover, button.ghost:hover { background: var(--dex-ghost); }
+button.tool.on, button.tool[aria-pressed="true"] {
+  background: var(--dex-accent);
+  color: var(--dex-chip-ink);
+  border-color: transparent;
+  font-weight: 650;
+}
+button.tool.nib { min-width: 28px; font-size: 14px; line-height: 1; }
+button.danger, #confirmOk {
+  color: var(--dex-bad);
+}
+label.stab {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--dex-mute);
+  font-size: 12px;
+}
+label.stab input { width: 80px; accent-color: var(--dex-accent); }
+.status {
+  color: var(--dex-mute);
+  font-size: 12px;
+  min-width: 5em;
+  text-align: right;
+}
+
+.paper-wrap {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  position: relative;
+  background: var(--dex-well);
+  touch-action: none;
+  cursor: crosshair;
+}
+.paper-wrap.panning, .paper-wrap.panning #paper { cursor: grabbing; }
+.paper-wrap.space { cursor: grab; }
+#paper {
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  -ms-touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+dialog {
+  border: 1px solid var(--dex-ghost-rule);
+  border-radius: var(--dex-radius);
+  background: var(--dex-panel);
+  color: var(--dex-ink);
+  padding: 16px 18px;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.35);
+  max-width: 420px;
+  width: calc(100% - 32px);
+}
+dialog::backdrop { background: rgba(0, 0, 0, 0.45); }
+.dlg-title { margin: 0 0 10px; font-weight: 700; }
+.dlg-note { margin: 0 0 12px; color: var(--dex-mute); }
+dialog label { display: block; margin: 0 0 8px; }
+dialog input[type="text"] {
+  display: block;
+  width: 100%;
+  margin-top: 4px;
+  background: var(--dex-well);
+  border: 1px solid var(--dex-ghost-rule);
+  border-radius: 6px;
+  padding: 6px 8px;
+}
+fieldset {
+  border: 1px solid var(--dex-ghost-rule);
+  border-radius: 6px;
+  margin: 0 0 10px;
+  padding: 8px 10px;
+}
+fieldset legend { color: var(--dex-mute); padding: 0 4px; }
+.dlg-row { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+.dlg-row.wrap { flex-wrap: wrap; }
+.export-list {
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 0;
+  max-height: 140px;
+  overflow: auto;
+}
+.export-list a {
+  color: var(--dex-accent);
+  text-decoration: none;
+  display: block;
+  padding: 3px 0;
+}
+.export-list a:hover { text-decoration: underline; }
+
+@media (max-width: 720px) {
+  .shelf { width: 160px; }
+  label.stab span { display: none; }
+}
+
+.paper-wrap.tool-line, .paper-wrap.tool-box, .paper-wrap.tool-ellipse { cursor: crosshair; }
+.paper-wrap.tool-fill { cursor: cell; }
+.paper-wrap.tool-select { cursor: default; }
+.paper-wrap.handle { cursor: nwse-resize; }
+.paper-wrap.moving { cursor: move; }
+
+/* Handles are drawn on the canvas; this just keeps them from looking lost in the chrome. */
+
+/* ROSEIMG1 20261125: the page title is the one thing in the cap that gives up room. Chip, stamp and window
+   buttons keep their size; the spacer keeps a small gap so the title can never slide under the buttons. */
+.dex-shell { min-width: 0; }
+.dex-shell > .skb-chip, .dex-shell > [data-deck-window-controls], .dex-shell > .dex-shell-tape { flex: none; }
+.dex-shell > .spacer { min-width: 12px; }
+.dex-shell-mark { display: inline-flex; align-items: center; gap: 8px; flex: 0 1 auto; min-width: 0; }
+.dex-shell-mark::after { flex: none; }
+.dex-shell-title { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dlg-hint { margin: -2px 0 0; color: var(--dex-mute); font-size: 12px; }
+.dlg-hint[hidden] { display: none; }
+dialog input[type="text"]::placeholder { color: currentColor; opacity: 0.5; }
