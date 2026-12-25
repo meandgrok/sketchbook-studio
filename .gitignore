@@ -1,5 +1,4 @@
-data/*
-!data/.gitkeep
+data/
 **/__pycache__/
 *.pyc
 desk-server.log
