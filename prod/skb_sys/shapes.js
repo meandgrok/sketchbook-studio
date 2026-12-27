@@ -139,6 +139,16 @@
     return null;
   }
 
+  // Optional drawing fields (color, opacity, width, layer) ride along untouched when absent.
+  var _cleanShapeBase = cleanShape;
+  cleanShape = function (raw) {
+    var out = _cleanShapeBase(raw);
+    var lib = (typeof root !== "undefined" && root.SKBStroke) ? root.SKBStroke
+      : (typeof require === "function" ? (function () { try { return require("./stroke.js"); } catch (e) { return null; } })() : null);
+    if (out && lib && lib.carryLook) lib.carryLook(raw, out, false);
+    return out;
+  };
+
   function shapeBounds(shape, acc) {
     acc = acc || { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
     function eat(p) {

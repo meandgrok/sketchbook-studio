@@ -9,6 +9,10 @@
   var WEIGHTS = { ink: 1, faint: 1, accent: 1 };
   var PAPERS = { plain: 1, dots: 1, grid: 1, lines: 1 };
   var NIBS = { 1: 2.2, 2: 4.5, 3: 9 };
+  /* Drawing-app brushes. "pen" is the original pressure pen and is never written to the file,
+     so older sketches keep exactly the same shape. */
+  var BRUSHES = { pen: 1, pencil: 1, marker: 1, highlighter: 1 };
+  var BASE_LAYER = "base";
   var MAX_HISTORY = 80;
 
   function uid(prefix) {
@@ -46,6 +50,205 @@
     return WEIGHTS[w] ? w : "ink";
   }
 
+  function cleanBrush(b) {
+    b = String(b || "pen").toLowerCase();
+    return BRUSHES[b] ? b : "pen";
+  }
+
+  /** Optional explicit color, "#rrggbb". Anything else means "theme ink" (colorless). */
+  function cleanColor(c) {
+    if (typeof c !== "string") return "";
+    c = c.trim().toLowerCase();
+    if (/^#[0-9a-f]{6}$/.test(c)) return c;
+    if (/^#[0-9a-f]{3}$/.test(c)) return "#" + c[1] + c[1] + c[2] + c[2] + c[3] + c[3];
+    return "";
+  }
+
+  function cleanOpacity(o) {
+    if (o == null || o === "") return null;
+    o = +o;
+    if (!isFinite(o)) return null;
+    o = Math.round(Math.max(0.05, Math.min(1, o)) * 100) / 100;
+    return o >= 1 ? null : o;
+  }
+
+  function cleanWidth(w) {
+    if (w == null || w === "") return null;
+    w = +w;
+    if (!isFinite(w) || w <= 0) return null;
+    return Math.round(Math.max(0.5, Math.min(80, w)) * 100) / 100;
+  }
+
+  function cleanLayerId(l) {
+    if (typeof l !== "string") return "";
+    l = l.trim();
+    return /^[A-Za-z0-9_-]{1,40}$/.test(l) && l !== BASE_LAYER ? l : "";
+  }
+
+  /** Copy the optional drawing fields (brush, color, opacity, width, layer) onto a cleaned object. */
+  function carryLook(raw, out, allowBrush) {
+    if (allowBrush) {
+      var b = cleanBrush(raw.brush);
+      if (b !== "pen") out.brush = b;
+    }
+    var c = cleanColor(raw.color);
+    if (c) out.color = c;
+    var o = cleanOpacity(raw.opacity);
+    if (o != null) out.opacity = o;
+    var w = cleanWidth(raw.width);
+    if (w != null) out.width = w;
+    var l = cleanLayerId(raw.layer);
+    if (l) out.layer = l;
+    return out;
+  }
+
+  function strokeSize(stroke) {
+    if (stroke && stroke.width != null) {
+      var w = cleanWidth(stroke.width);
+      if (w != null) return w;
+    }
+    return nibSize(stroke && stroke.nib);
+  }
+
+  function cleanLayers(list) {
+    if (!Array.isArray(list)) return null;
+    var out = [], seen = {}, i, l, id;
+    for (i = 0; i < list.length; i++) {
+      l = list[i];
+      if (!l || typeof l !== "object") continue;
+      id = String(l.id || "");
+      if (id !== BASE_LAYER) id = cleanLayerId(id);
+      if (!id || seen[id]) continue;
+      seen[id] = 1;
+      out.push({
+        id: id,
+        name: String(l.name || "Layer").replace(/[\r\n]+/g, " ").slice(0, 40) || "Layer",
+        visible: l.visible !== false
+      });
+    }
+    if (!seen[BASE_LAYER]) out.unshift({ id: BASE_LAYER, name: "Ink", visible: true });
+    return out;
+  }
+
+  function layerOf(item) {
+    return (item && cleanLayerId(item.layer)) || BASE_LAYER;
+  }
+
+  function layersOf(doc) {
+    var l = doc && Array.isArray(doc.layers) ? cleanLayers(doc.layers) : null;
+    return l && l.length ? l : [{ id: BASE_LAYER, name: "Ink", visible: true }];
+  }
+
+  function hiddenLayers(doc) {
+    var out = {}, list = (doc && doc.layers) || [], i;
+    if (!Array.isArray(list)) return out;
+    for (i = 0; i < list.length; i++) {
+      if (list[i] && list[i].visible === false) out[list[i].id === BASE_LAYER ? BASE_LAYER : cleanLayerId(list[i].id)] = 1;
+    }
+    return out;
+  }
+
+  /**
+   * Brush character. Each brush turns the chosen size into an outline:
+   *  pen         the original pressure pen (unchanged)
+   *  pencil      thinner, grainy, pressure-sensitive graphite
+   *  marker      broad, almost constant width, slightly translucent
+   *  highlighter wide flat chisel, translucent, drawn with multiply
+   */
+  var BRUSH_LOOK = {
+    pen: { size: 1, thinning: 0.55, smoothing: 0.45, alpha: 1, cap: true },
+    pencil: { size: 0.62, thinning: 0.72, smoothing: 0.5, alpha: 0.86, cap: true },
+    marker: { size: 1.7, thinning: 0.12, smoothing: 0.55, alpha: 0.92, cap: true },
+    highlighter: { size: 3.4, thinning: 0, smoothing: 0.6, alpha: 0.38, cap: false }
+  };
+
+  function brushLook(brush) {
+    return BRUSH_LOOK[cleanBrush(brush)] || BRUSH_LOOK.pen;
+  }
+
+  function brushOptions(stroke, base) {
+    var look = brushLook(stroke && stroke.brush);
+    var o = {};
+    var k;
+    for (k in base) o[k] = base[k];
+    o.size = strokeSize(stroke) * look.size;
+    o.thinning = look.thinning;
+    o.smoothing = look.smoothing;
+    o.start = { cap: look.cap, taper: 0 };
+    o.end = { cap: look.cap, taper: 0 };
+    if (cleanBrush(stroke && stroke.brush) === "highlighter") o.simulatePressure = false;
+    return o;
+  }
+
+  /** Final paint for a stroke or shape: { fill, alpha, multiply, pencil }. */
+  function lookOf(item, theme, style) {
+    item = item || {};
+    theme = theme || {};
+    var brush = cleanBrush(item.brush);
+    var bl = brushLook(brush);
+    var weight = cleanWeight(item.weight);
+    var fill, alpha;
+    if (item.color && cleanColor(item.color)) {
+      fill = cleanColor(item.color);
+      alpha = 1;
+    } else if (style === "plain") {
+      fill = brush === "highlighter" && weight === "ink" ? "#000000" : "currentColor";
+      alpha = weight === "faint" ? 0.4 : weight === "accent" ? (item.type ? 0.7 : 1) : 1;
+      if (!item.type && weight === "accent") alpha = 1;
+    } else if (weight === "faint") {
+      fill = theme.faint || theme.ink || "#000";
+      alpha = theme.faintAlpha == null ? 0.4 : theme.faintAlpha;
+    } else if (weight === "accent") {
+      fill = theme.accent || theme.ink || "#000";
+      alpha = theme.inkAlpha == null ? 1 : theme.inkAlpha;
+    } else {
+      fill = theme.ink || "#000";
+      alpha = theme.inkAlpha == null ? 1 : theme.inkAlpha;
+    }
+    if (style === "plain" && item.color && cleanColor(item.color)) fill = cleanColor(item.color);
+    alpha *= bl.alpha;
+    if (item.opacity != null) {
+      var o = +item.opacity;
+      if (isFinite(o)) alpha *= Math.max(0.05, Math.min(1, o));
+    }
+    return {
+      fill: fill,
+      alpha: Math.round(alpha * 1000) / 1000,
+      multiply: brush === "highlighter",
+      pencil: brush === "pencil",
+      brush: brush
+    };
+  }
+
+  /** Items grouped by layer, bottom layer first; hidden layers dropped. Strokes then shapes inside a layer. */
+  function layeredItems(doc) {
+    var layers = layersOf(doc);
+    var hidden = hiddenLayers(doc);
+    var known = {};
+    layers.forEach(function (l) { known[l.id] = 1; });
+    var strokes = (doc && doc.strokes) || [];
+    var shapes = (doc && doc.shapes) || [];
+    var out = [];
+    layers.forEach(function (l) {
+      if (hidden[l.id]) return;
+      var items = [];
+      strokes.forEach(function (s) {
+        if (!s || s.tool === "eraser") return;
+        var lid = layerOf(s);
+        if (!known[lid]) lid = BASE_LAYER;
+        if (lid === l.id) items.push({ kind: "stroke", item: s });
+      });
+      shapes.forEach(function (g) {
+        if (!g) return;
+        var lid = layerOf(g);
+        if (!known[lid]) lid = BASE_LAYER;
+        if (lid === l.id) items.push({ kind: "shape", item: g });
+      });
+      out.push({ layer: l, items: items });
+    });
+    return out;
+  }
+
   function cleanPoint(raw) {
     var x, y, pr;
     if (!raw) return null;
@@ -71,13 +274,14 @@
       if (p) out.push(p);
     }
     if (!out.length) return null;
-    return {
+    var stroke = {
       id: String(raw.id || uid("st")),
       tool: cleanTool(raw.tool),
       weight: cleanWeight(raw.weight),
       nib: clampNib(raw.nib || raw.size),
       points: out
     };
+    return carryLook(raw, stroke, true);
   }
 
   function emptyDoc(partial) {
@@ -118,6 +322,10 @@
         if (g) doc.shapes.push(g);
       }
     }
+    if (Array.isArray(raw.layers)) {
+      var layers = cleanLayers(raw.layers);
+      if (layers && layers.length) doc.layers = layers;
+    }
     return doc;
   }
 
@@ -127,7 +335,8 @@
 
   function boundsOf(doc, pad) {
     pad = pad == null ? 24 : pad;
-    var strokes = (doc && doc.strokes) || [];
+    var hidden = hiddenLayers(doc);
+    var strokes = ((doc && doc.strokes) || []).filter(function (x) { return !hidden[layerOf(x)]; });
     var minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
     var i, j, p, pts;
     for (i = 0; i < strokes.length; i++) {
@@ -141,7 +350,7 @@
         if (p[1] > maxY) maxY = p[1];
       }
     }
-    var shapes = (doc && doc.shapes) || [];
+    var shapes = ((doc && doc.shapes) || []).filter(function (x) { return !hidden[layerOf(x)]; });
     for (i = 0; i < shapes.length; i++) {
       var acc = { minX: minX, minY: minY, maxX: maxX, maxY: maxY };
       var shLib = (typeof root !== "undefined" && root.SKBShapes) ? root.SKBShapes
@@ -246,13 +455,17 @@
     var out = [];
     for (k = 0; k < keep.length; k++) {
       if (keep[k].length < 1) continue;
-      out.push({
+      var piece = {
         id: uid("st"),
         tool: stroke.tool,
         weight: stroke.weight,
         nib: stroke.nib,
         points: keep[k].slice()
+      };
+      ["brush", "color", "opacity", "width", "layer"].forEach(function (key) {
+        if (stroke[key] != null) piece[key] = stroke[key];
       });
+      out.push(piece);
     }
     return out;
   }
@@ -277,7 +490,8 @@
     var cur = this.stack[this.index];
     if (cur && JSON.stringify(cur.strokes) === JSON.stringify(next.strokes) &&
         JSON.stringify(cur.shapes || []) === JSON.stringify(next.shapes || []) &&
-        cur.paper === next.paper && cur.title === next.title) {
+        cur.paper === next.paper && cur.title === next.title &&
+        JSON.stringify(cur.layers || []) === JSON.stringify(next.layers || [])) {
       return;
     }
     this.stack.push(next);
@@ -307,6 +521,23 @@
     WEIGHTS: WEIGHTS,
     PAPERS: PAPERS,
     NIBS: NIBS,
+    BRUSHES: BRUSHES,
+    BASE_LAYER: BASE_LAYER,
+    cleanBrush: cleanBrush,
+    cleanColor: cleanColor,
+    cleanOpacity: cleanOpacity,
+    cleanWidth: cleanWidth,
+    cleanLayerId: cleanLayerId,
+    carryLook: carryLook,
+    strokeSize: strokeSize,
+    cleanLayers: cleanLayers,
+    layersOf: layersOf,
+    hiddenLayers: hiddenLayers,
+    layerOf: layerOf,
+    brushLook: brushLook,
+    brushOptions: brushOptions,
+    lookOf: lookOf,
+    layeredItems: layeredItems,
     uid: uid,
     nowIso: nowIso,
     clampNib: clampNib,

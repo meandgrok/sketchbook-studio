@@ -2,82 +2,153 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
+  <script>/* inside a Rosewood OS window the desk owns the one top bar */
+  try { if (window.self !== window.top) document.documentElement.setAttribute("data-rw-framed", "true"); } catch (e) { document.documentElement.setAttribute("data-rw-framed", "true"); }
+  </script>
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-  <title>SKETCHBOOK</title>
+  <title>roseIMG</title>
   <link rel="stylesheet" href="app.css">
+  <script src="/skins/dsc-load.js" data-rom="cc.skb" data-pick></script>
   <script src="http://127.0.0.1:43170/skins/dsc-load.js" data-rom="cc.skb" data-pick></script>
 </head>
 <body>
-  <header class="dex-shell" data-deck-chrome data-deck-drag data-deck-drag-root data-deck-controls="min,max,close">
+  <header class="dex-shell rw-win-bar" data-rw-standalone-header data-deck-chrome data-deck-drag data-deck-drag-root data-deck-controls="min,max,close">
     <span class="dex-shell-spine" aria-hidden="true"></span>
-    <span class="chip skb-chip dex-shell-chip" data-deck-menu title="Menu">cc.skb</span>
-    <span class="title dex-shell-mark" id="capMark" data-shell-stamp="SKETCHBOOK"><span class="dex-shell-title" id="capTitle">SKETCHBOOK</span></span>
+    <button type="button" class="rw-cart-btn" id="cartBtn" data-deck-menu data-tip="roseIMG menu" aria-label="roseIMG menu" aria-haspopup="menu" aria-expanded="false">
+      <svg viewBox="0 0 32 32" aria-hidden="true" focusable="false" class="cart-art">
+        <rect x="4" y="6" width="24" height="20" rx="3" class="cart-body"/>
+        <rect x="8" y="9.5" width="16" height="9" rx="1.5" class="cart-label"/>
+        <path d="M9 22.5h14" class="cart-line"/>
+        <path d="M11 6V3.5h10V6" class="cart-line"/>
+      </svg>
+    </button>
+    <span class="chip skb-chip dex-shell-chip" hidden>cc.skb</span>
+    <span class="title dex-shell-mark rw-win-title" id="capMark" data-shell-stamp="SKETCHBOOK"><span class="dex-shell-title" id="capTitle">SKETCHBOOK</span></span>
+    <span class="rw-win-rom">roseIMG</span>
     <span class="spacer"></span>
     <span class="dex-shell-tape" aria-hidden="true"></span>
-    <div data-deck-window-controls></div>
+    <div class="rw-win-ctrls" data-deck-window-controls></div>
   </header>
 
-  <div class="app" id="app">
-    <aside class="shelf" id="shelf" aria-label="Sketches">
-      <div class="shelf-head">
-        <button type="button" class="primary" id="btnNew" title="New sketch">New</button>
-        <input type="search" id="shelfSearch" placeholder="Find a sketch" autocomplete="off" spellcheck="false">
+  <div class="app rw-body" id="app">
+    <aside class="shelf rw-rail" id="shelf" aria-label="Sketches and layers">
+      <div class="rw-rail-top">
+        <label class="rw-rail-search">
+          <svg class="rw-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10.75" cy="10.75" r="6.25"/><path d="m15.5 15.5 4.5 4.5"/></svg>
+          <input type="search" id="shelfSearch" placeholder="Find a sketch" aria-label="Find a sketch" autocomplete="off" spellcheck="true">
+        </label>
+        <button type="button" class="rw-rail-toggle" id="railShut" aria-controls="shelf" aria-expanded="true" data-tip="Hide sketches" data-key="Ctrl+\" aria-label="Hide sketches"><svg class="rw-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M9.5 4.5v15"/></svg></button>
       </div>
+      <p class="rw-rail-section">Sketches</p>
       <ul class="sketch-list" id="sketchList"></ul>
+      <section class="layers" id="layersPanel" aria-label="Layers">
+        <div class="layers-head">
+          <p class="rw-rail-section">Layers</p>
+          <button type="button" class="rw-action-btn small" id="btnAddLayer" data-tip="New layer" aria-label="New layer"><svg class="rw-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+        </div>
+        <ul class="layer-list" id="layerList"></ul>
+      </section>
+      <div class="rw-rail-foot">
+        <button type="button" class="primary rw-rail-add" id="btnNew" data-tip="New sketch" aria-label="New sketch"><svg class="rw-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>New sketch</span></button>
+      </div>
     </aside>
 
-    <main class="stage">
-      <div class="toolbar" id="toolbar" role="toolbar" aria-label="Sketch tools">
-        <div class="tool-group" role="group" aria-label="Tool">
-          <button type="button" class="tool on" id="btnPen" data-tool="pen" title="Pen (P)">Pen</button>
-          <button type="button" class="tool" id="btnEraser" data-tool="eraser" title="Eraser (E)">Eraser</button>
-          <button type="button" class="tool" id="btnLine" data-tool="line" title="Line (L), Shift snaps 15°">Line</button>
-          <button type="button" class="tool" id="btnBox" data-tool="box" title="Box (B), Shift for a square; corners stay editable">Box</button>
-          <button type="button" class="tool" id="btnEllipse" data-tool="ellipse" title="Ellipse (C), Shift for a circle; handles to skew and rotate">Circle</button>
-          <button type="button" class="tool" id="btnFill" data-tool="fill" title="Fill (F) a closed shape or a freehand region">Fill</button>
-          <button type="button" class="tool" id="btnSelect" data-tool="select" title="Select and edit (V)">Select</button>
+    <main class="stage rw-canvas">
+      <div class="rw-canvas-head">
+        <button type="button" id="railOpen" class="rw-action-btn" aria-controls="shelf" aria-expanded="false" data-tip="Show sketches" data-key="Ctrl+\" aria-label="Show sketches" hidden><svg class="rw-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M9.5 4.5v15"/></svg></button>
+        <div class="canvas-title">
+          <p class="rw-crumb" id="crumb">Sketchbook</p>
+          <h1 class="rw-title" id="pageTitle">Untitled</h1>
         </div>
-        <div class="tool-group" role="group" aria-label="Ink weight">
-          <button type="button" class="tool" id="btnFaint" aria-pressed="false" title="Faint ink for notes">Faint</button>
-          <button type="button" class="tool" id="btnAccent" aria-pressed="false" title="Accent ink">Accent</button>
+        <div class="canvas-actions">
+          <button type="button" class="rw-btn-primary" id="btnExport" data-tip="Export SVG or PNG">Export</button>
+          <button type="button" class="rw-overflow-btn" id="btnMore" aria-haspopup="menu" aria-expanded="false" data-tip="More" aria-label="More"><svg class="rw-ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="5.5" cy="12" r="1.6" fill="currentColor"/><circle cx="12" cy="12" r="1.6" fill="currentColor"/><circle cx="18.5" cy="12" r="1.6" fill="currentColor"/></svg></button>
         </div>
-        <div class="tool-group" role="group" aria-label="Nib size">
-          <button type="button" class="tool nib" data-nib="1" title="Thin nib ([)">·</button>
-          <button type="button" class="tool nib on" data-nib="2" title="Medium nib">•</button>
-          <button type="button" class="tool nib" data-nib="3" title="Thick nib (])">●</button>
-        </div>
-        <label class="stab" title="Stroke stabilizer">
-          <span>Smooth</span>
-          <input type="range" id="stabilize" min="0" max="90" value="45" step="5">
-        </label>
-        <div class="tool-group" role="group" aria-label="Paper">
-          <button type="button" class="tool" id="btnPaper" title="Cycle paper (G)">Paper</button>
-        </div>
-        <div class="tool-group" role="group" aria-label="History">
-          <button type="button" class="tool" id="btnUndo" title="Undo (Ctrl+Z)">Undo</button>
-          <button type="button" class="tool" id="btnRedo" title="Redo (Ctrl+Y)">Redo</button>
-          <button type="button" class="tool danger" id="btnClear" title="Clear this page">Clear</button>
-        </div>
-        <div class="tool-group grow" role="group" aria-label="Export">
-          <button type="button" class="tool" id="btnExport" title="Export SVG or PNG">Export</button>
-        </div>
-        <span class="status" id="status" role="status"></span>
       </div>
 
       <div class="paper-wrap" id="paperWrap">
         <canvas id="paper" width="1200" height="800" aria-label="Sketch paper"></canvas>
+
+        <div class="toolbar tool-dock" id="toolbar" role="toolbar" aria-label="Sketch tools">
+          <div class="tool-group vertical" role="group" aria-label="Tool">
+            <button type="button" class="tool" id="btnPencil" data-tool="pencil" data-tip="Pencil" data-key="N" aria-label="Pencil"><svg class="rw-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20l1.2-4.2L15.8 5.2a2 2 0 0 1 2.9 2.9L8.1 18.7Z"/><path d="m13.8 7.2 3 3"/></svg></button>
+            <button type="button" class="tool on" id="btnPen" data-tool="pen" data-tip="Pen" data-key="P" aria-label="Pen"><svg class="rw-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19l7-7-3-3-7 7-1 4Z"/><path d="m14.5 6.5 1.8-1.8a2.1 2.1 0 0 1 3 3L17.5 9.5"/><path d="M5 21c2-3 4-3 6-2"/></svg></button>
+            <button type="button" class="tool" id="btnMarker" data-tool="marker" data-tip="Marker" data-key="M" aria-label="Marker"><svg class="rw-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 14 6.5-9.5 3.5 2.4L12.5 16.5Z"/><path d="M8.5 14.5 6 19l5-1.5"/><path d="M4 21h9"/></svg></button>
+            <button type="button" class="tool" id="btnHighlighter" data-tool="highlighter" data-tip="Highlighter" data-key="H" aria-label="Highlighter"><svg class="rw-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m8 15 7-10 4 3-7 10Z"/><path d="M8 15 5.5 18.5 10 19l2-1"/><path d="M4 21.5h16" stroke-width="3" opacity=".55"/></svg></button>
+            <button type="button" class="tool" id="btnEraser" data-tool="eraser" data-tip="Eraser" data-key="E" aria-label="Eraser"><svg class="rw-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4.5 15.5 8-8a2 2 0 0 1 2.8 0l3.2 3.2a2 2 0 0 1 0 2.8l-5 5H8Z"/><path d="m10 10 5 5"/><path d="M13 18.5h7"/></svg></button>
+            <span class="dock-sep" aria-hidden="true"></span>
+            <button type="button" class="tool" id="btnLine" data-tool="line" data-tip="Line, Shift snaps 15°" data-key="L" aria-label="Line"><svg class="rw-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M5 19 19 5"/></svg></button>
+            <button type="button" class="tool" id="btnBox" data-tool="box" data-tip="Box, Shift for a square" data-key="B" aria-label="Box"><svg class="rw-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><rect x="4.5" y="5.5" width="15" height="13" rx="1.5"/></svg></button>
+            <button type="button" class="tool" id="btnEllipse" data-tool="ellipse" data-tip="Circle, Shift for a circle" data-key="C" aria-label="Circle"><svg class="rw-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><ellipse cx="12" cy="12" rx="8" ry="6.5"/></svg></button>
+            <button type="button" class="tool" id="btnFill" data-tool="fill" data-tip="Fill a closed shape or region" data-key="F" aria-label="Fill"><svg class="rw-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 6.5-6.5 7 7-6 6a1.5 1.5 0 0 1-2.1 0L5 13.1a.8.8 0 0 1 0-1.1Z"/><path d="M11.5 5.5 9.8 3.8"/><path d="M19.5 15.5s1.8 2.2 1.8 3.2a1.8 1.8 0 0 1-3.6 0c0-1 1.8-3.2 1.8-3.2Z"/></svg></button>
+            <button type="button" class="tool" id="btnDropper" data-tool="dropper" data-tip="Eyedropper" data-key="I" aria-label="Eyedropper"><svg class="rw-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m14.5 4.5 5 5"/><path d="M18 3.5a2.1 2.1 0 0 1 3 3l-2 2-3-3Z"/><path d="m15.5 7.5-9 9L5 20l3.5-1.5 9-9"/></svg></button>
+            <button type="button" class="tool" id="btnSelect" data-tool="select" data-tip="Select and edit" data-key="V" aria-label="Select"><svg class="rw-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M6 3.5 18.5 12l-5.6 1.4L10 19Z"/></svg></button>
+          </div>
+        </div>
+
+        <div class="brush-bar" id="brushBar" role="group" aria-label="Brush, color and history">
+          <div class="bar-row">
+          <div class="tool-group" role="group" aria-label="Ink">
+            <button type="button" class="swatch theme-ink on" id="swatchTheme" data-ink="theme" data-tip="Theme ink" aria-label="Theme ink" aria-pressed="true"></button>
+            <button type="button" class="tool ink-chip" id="btnFaint" aria-pressed="false" data-tip="Faint ink for notes">Faint</button>
+            <button type="button" class="tool ink-chip" id="btnAccent" aria-pressed="false" data-tip="Accent ink">Accent</button>
+            <span class="swatches" id="swatches"></span>
+            <label class="custom-color" data-tip="Custom color">
+              <input type="color" id="customColor" value="#b5686a" aria-label="Custom color">
+            </label>
+          </div>
+          <span class="dock-sep" aria-hidden="true"></span>
+          <div class="tool-group" role="group" aria-label="Nib size">
+            <button type="button" class="tool nib" data-nib="1" data-tip="Thin nib" data-key="[" aria-label="Thin nib">·</button>
+            <button type="button" class="tool nib on" data-nib="2" data-tip="Medium nib" aria-label="Medium nib">•</button>
+            <button type="button" class="tool nib" data-nib="3" data-tip="Thick nib" data-key="]" aria-label="Thick nib">●</button>
+          </div>
+          </div>
+          <div class="bar-row">
+          <label class="stab" data-tip="Brush size">
+            <span>Size</span>
+            <input type="range" id="brushSize" min="1" max="48" value="4.5" step="0.5" aria-label="Brush size">
+            <output id="brushSizeOut">4.5</output>
+          </label>
+          <label class="stab" data-tip="Brush opacity">
+            <span>Opacity</span>
+            <input type="range" id="brushOpacity" min="5" max="100" value="100" step="5" aria-label="Brush opacity">
+            <output id="brushOpacityOut">100%</output>
+          </label>
+          <label class="stab" data-tip="Stroke stabilizer">
+            <span>Smooth</span>
+            <input type="range" id="stabilize" min="0" max="90" value="45" step="5" aria-label="Smooth">
+          </label>
+          <div class="tool-group" role="group" aria-label="Paper">
+            <button type="button" class="tool ink-chip" id="btnPaper" data-tip="Cycle paper" data-key="G">Paper</button>
+          </div>
+          <div class="tool-group" role="group" aria-label="History">
+            <button type="button" class="tool icon-only" id="btnUndo" data-tip="Undo" data-key="Ctrl+Z" aria-label="Undo"><svg class="rw-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8.5 5 4.5 9l4 4"/><path d="M4.5 9H14a5.5 5.5 0 0 1 0 11h-3"/></svg></button>
+            <button type="button" class="tool icon-only" id="btnRedo" data-tip="Redo" data-key="Ctrl+Shift+Z" aria-label="Redo"><svg class="rw-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15.5 5 4 4-4 4"/><path d="M19.5 9H10a5.5 5.5 0 0 0 0 11h3"/></svg></button>
+            <button type="button" class="tool icon-only" id="btnZoomOut" data-tip="Zoom out" data-key="-" aria-label="Zoom out"><svg class="rw-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="10.75" cy="10.75" r="6.25"/><path d="m15.5 15.5 4.5 4.5M8 10.75h5.5"/></svg></button>
+            <button type="button" class="tool zoom-label" id="btnZoomReset" data-tip="Reset zoom" data-key="0" aria-label="Reset zoom">100%</button>
+            <button type="button" class="tool icon-only" id="btnZoomIn" data-tip="Zoom in" data-key="+" aria-label="Zoom in"><svg class="rw-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="10.75" cy="10.75" r="6.25"/><path d="m15.5 15.5 4.5 4.5M8 10.75h5.5M10.75 8v5.5"/></svg></button>
+            <button type="button" class="tool danger ink-chip" id="btnClear" data-tip="Clear this page">Clear</button>
+          </div>
+          <span class="status" id="status" role="status" hidden></span>
+          </div>
+        </div>
       </div>
     </main>
   </div>
 
+  <div class="rw-menu" id="rwMenu" role="menu" data-dsc-role="menu" hidden></div>
+  <div class="rw-tip" id="rwTip" role="tooltip" hidden></div>
+  <div class="rw-toast" id="rwToast" role="status" aria-live="polite" hidden></div>
+
   <dialog id="nameDlg">
     <form method="dialog" id="nameForm">
       <p class="dlg-title" id="nameDlgTitle">Rename</p>
-      <label>Name <input id="nameInput" type="text" maxlength="80" autocomplete="off" spellcheck="false"></label>
+      <label>Name <input id="nameInput" type="text" maxlength="80" autocomplete="off" spellcheck="true"></label>
       <p class="dlg-hint" id="nameHint" hidden>Leave blank for Untitled.</p>
       <div class="dlg-row">
         <button type="button" class="ghost" id="nameCancel" value="cancel">Cancel</button>
-        <button type="submit" id="nameOk" value="ok">Save</button>
+        <button type="submit" class="rw-btn-primary" id="nameOk" value="ok">Save</button>
       </div>
     </form>
   </dialog>
@@ -88,7 +159,7 @@
       <p class="dlg-note" id="confirmNote"></p>
       <div class="dlg-row">
         <button type="button" class="ghost" id="confirmCancel" value="cancel">Cancel</button>
-        <button type="submit" class="danger" id="confirmOk" value="ok">Delete</button>
+        <button type="submit" class="danger rw-btn-primary" id="confirmOk" value="ok">Delete</button>
       </div>
     </form>
   </dialog>
@@ -115,10 +186,16 @@
       <div class="dlg-row wrap">
         <button type="button" class="ghost" id="exportCancel">Cancel</button>
         <button type="button" class="ghost" id="exportCopy">Copy PNG</button>
-        <button type="submit" id="exportSave">Save and download</button>
+        <button type="submit" class="rw-btn-primary" id="exportSave">Save and download</button>
       </div>
       <ul class="export-list" id="exportList"></ul>
     </form>
+  </dialog>
+
+  <dialog id="keysDlg" aria-labelledby="keysTitle">
+    <p class="dlg-title" id="keysTitle">Keyboard shortcuts</p>
+    <div class="keys-grid" id="keysGrid"></div>
+    <div class="dlg-row"><button type="button" class="rw-btn-primary" id="keysClose">Done</button></div>
   </dialog>
 
   <script src="freehand.js"></script>
@@ -126,6 +203,7 @@
   <script src="shapes.js"></script>
   <script src="theme.js"></script>
   <script src="export.js"></script>
+  <script src="rosewood.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

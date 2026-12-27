@@ -25,7 +25,12 @@
     nib: 2,
     stabilize: 0.45,
     toolBeforeEraser: "pen",
-    selected: null
+    selected: null,
+    brush: "pen",
+    color: "",
+    opacity: 1,
+    size: null,
+    layer: "base"
   };
   var draft = null;
   var drag = null;
@@ -141,14 +146,13 @@
     try { return new URLSearchParams(location.search); } catch (err) { return new URLSearchParams(); }
   }
 
+  // Status lines go to the one standard top-center Rosewood toast. Quiet save chatter stays silent.
   function setStatus(msg, sticky) {
     var el = $("status");
-    if (!el) return;
-    el.textContent = msg || "";
-    if (statusTimer) clearTimeout(statusTimer);
-    if (msg && !sticky) {
-      statusTimer = setTimeout(function () { if (el.textContent === msg) el.textContent = ""; }, 2400);
-    }
+    if (el) el.textContent = msg || "";
+    if (!msg || msg === "Saving…" || msg === "Saved" || msg === "Demo") return;
+    var kind = /fail|could not|not closed|nothing|not available/i.test(msg) ? "error" : "info";
+    if (window.RW && RW.toast) RW.toast(msg, kind);
   }
 
   function applyTheme() {
@@ -220,8 +224,13 @@
     return null; // mouse/touch: simulate from speed
   }
 
+  function currentSize() {
+    return state.size != null ? state.size : st.nibSize(state.nib);
+  }
+
   function strokeOpts(isLast) {
     var size = st.nibSize(state.nib);
+    if (live && live.tool === "eraser" && live.width != null) size = live.width;
     if (state.tool === "eraser") size *= 1.25;
     return {
       size: size,
@@ -256,19 +265,20 @@
     ctx.fillRect(left - 40, top - 40, ww + 80, hh + 80);
     drawPaper(left, top, ww, hh);
 
-    var strokes = state.doc.strokes || [];
-    var i, s;
-    for (i = 0; i < strokes.length; i++) {
-      s = strokes[i];
-      if (!s || s.tool === "eraser") continue;
-      drawStroke(s, true, s.weight);
-    }
-    var shapes = state.doc.shapes || [];
-    var i2, g, drawn;
-    for (i2 = 0; i2 < shapes.length; i2++) {
-      g = shapes[i2];
-      if (drag && drag.current && drag.current.id === g.id) g = drag.current;
-      if (ex && ex.drawShapeOnCanvas) ex.drawShapeOnCanvas(ctx, g, theme, "themed");
+    var groups = st.layeredItems(state.doc);
+    var gi, ii, entry, s, g, drawn;
+    for (gi = 0; gi < groups.length; gi++) {
+      for (ii = 0; ii < groups[gi].items.length; ii++) {
+        entry = groups[gi].items[ii];
+        if (entry.kind === "stroke") {
+          s = entry.item;
+          drawStroke(s, true, s.weight);
+        } else {
+          g = entry.item;
+          if (drag && drag.current && drag.current.id === g.id) g = drag.current;
+          if (ex && ex.drawShapeOnCanvas) ex.drawShapeOnCanvas(ctx, g, theme, "themed");
+        }
+      }
     }
     if (draft) {
       drawn = shapeFromDraft(draft);
@@ -276,7 +286,7 @@
     }
     if (live && live.points.length) {
       if (live.tool === "eraser") drawEraserCursor(live);
-      else drawStroke({ points: live.points, nib: live.nib, tool: "pen", weight: live.weight }, live.ended, live.weight);
+      else drawStroke(live, live.ended, live.weight);
     }
     var sel = (drag && drag.current) || selectedShape() || (draft && shapeFromDraft(draft));
     if (sel) drawHandles(sel);
@@ -317,10 +327,12 @@
   }
 
   function drawStroke(stroke, isLast, weight) {
-    var outline = fh.getStroke(stroke.points || [], Object.assign(strokeOpts(isLast), {
+    var base = Object.assign(strokeOpts(isLast), {
       size: st.nibSize(stroke.nib || state.nib),
       simulatePressure: !strokeHasRealPressure(stroke)
-    }));
+    });
+    if ((stroke.brush && stroke.brush !== "pen") || stroke.width != null) base = st.brushOptions(stroke, base);
+    var outline = fh.getStroke(stroke.points || [], base);
     if (!outline.length) return;
     ctx.beginPath();
     ctx.moveTo(outline[0][0], outline[0][1]);
@@ -335,9 +347,16 @@
     } else if (weight === "accent") {
       col = theme.accent || theme.ink;
     }
+    ctx.globalCompositeOperation = "source-over";
+    if (stroke.brush || stroke.color || stroke.opacity != null) {
+      var look = st.lookOf(stroke, theme, "themed");
+      col = look.fill === "currentColor" ? (theme.ink || "#000") : look.fill;
+      alpha = look.alpha;
+      if (look.multiply) ctx.globalCompositeOperation = "multiply";
+    }
     ctx.globalAlpha = alpha;
     ctx.fillStyle = col;
-    if (weight !== "faint" && theme.glow > 0) {
+    if (weight !== "faint" && theme.glow > 0 && ctx.globalCompositeOperation !== "multiply") {
       ctx.shadowColor = col;
       ctx.shadowBlur = theme.glow * Math.max(0.6, view.scale);
     } else {
@@ -347,6 +366,7 @@
     ctx.fill();
     ctx.shadowBlur = 0;
     ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = "source-over";
   }
 
   function strokeHasRealPressure(stroke) {
@@ -438,9 +458,7 @@
       when.textContent = prettyWhen(s.modified || s.created);
       btns = document.createElement("span");
       btns.className = "row-btns";
-      btns.appendChild(rowBtn("Rename", "rename"));
-      btns.appendChild(rowBtn("Copy", "dup"));
-      btns.appendChild(rowBtn("Delete", "del"));
+      btns.hidden = true;
       li.appendChild(name);
       li.appendChild(btns);
       li.appendChild(when);
@@ -740,6 +758,8 @@
     if (!shape) return;
     var list = (state.doc.shapes || []).slice();
     var i, found = -1;
+    var existed = list.some(function (x) { return x.id === shape.id; });
+    if (!existed) stampLook(shape, false);
     for (i = 0; i < list.length; i++) if (list[i].id === shape.id) found = i;
     if (found >= 0) list[found] = shape;
     else list.push(shape);
@@ -873,6 +893,9 @@
         size: st.nibSize(s.nib || state.nib),
         simulatePressure: !strokeHasRealPressure(s)
       }));
+      if ((s.brush && s.brush !== "pen") || s.width != null) {
+        outline = fh.getStroke(s.points || [], st.brushOptions(s, Object.assign(strokeOpts(true), { simulatePressure: !strokeHasRealPressure(s) })));
+      }
       if (!outline.length) continue;
       cx.beginPath();
       cx.moveTo(outline[0][0], outline[0][1]);
@@ -934,6 +957,8 @@
   }
 
   function onPointerDown(e) {
+    // The tool dock and brush bar float inside the paper; their clicks are not strokes.
+    if (e.target && e.target.closest && e.target.closest("#toolbar, #brushBar, .rw-menu")) return;
     if (e.button === 1 || (spaceDown && e.button === 0)) {
       panning = true;
       panLast = { x: e.clientX, y: e.clientY };
@@ -965,6 +990,7 @@
         tool: "eraser",
         weight: "ink",
         nib: state.nib,
+        width: state.size != null ? state.size : undefined,
         points: [[world.x, world.y, pr == null ? 0.5 : pr]],
         simulatePressure: pr == null,
         ended: false,
@@ -975,6 +1001,10 @@
     }
     if (state.tool === "fill") {
       doFillAt(p);
+      return;
+    }
+    if (state.tool === "dropper") {
+      pickColorAt(e.clientX, e.clientY);
       return;
     }
     var sel = selectedShape();
@@ -1051,6 +1081,7 @@
       ended: false,
       pointerId: e.pointerId
     };
+    stampLook(live, true);
     paint();
   }
 
@@ -1149,13 +1180,17 @@
       var p = live.points[0];
       live.points.push([p[0] + 0.2, p[1], p[2]]);
     }
-    commitStroke({
+    var done = {
       id: live.id,
       tool: live.tool,
       weight: live.weight,
       nib: live.nib,
       points: live.points
+    };
+    ["brush", "color", "opacity", "width", "layer"].forEach(function (k) {
+      if (live[k] != null) done[k] = live[k];
     });
+    commitStroke(done);
     live = null;
   }
 
@@ -1248,7 +1283,18 @@
     scheduleSave();
   }
 
-  var TOOLS = { pen: 1, eraser: 1, line: 1, box: 1, ellipse: 1, fill: 1, select: 1 };
+  var TOOLS = { pen: 1, pencil: 1, marker: 1, highlighter: 1, eraser: 1, line: 1, box: 1, ellipse: 1, fill: 1, dropper: 1, select: 1 };
+  var BRUSH_TOOLS = { pen: 1, pencil: 1, marker: 1, highlighter: 1 };
+
+  /** Put the current brush, color, opacity, size and layer on a new stroke or shape (only non-default fields). */
+  function stampLook(item, isStroke) {
+    if (isStroke && BRUSH_TOOLS[state.tool] && state.tool !== "pen") item.brush = state.tool;
+    if (state.color) item.color = state.color;
+    var op = state.opacity;
+    if (op != null && op < 1) item.opacity = Math.round(op * 100) / 100;
+    if (state.size != null && Math.abs(state.size - st.nibSize(state.nib)) > 0.01) item.width = state.size;
+    if (state.layer && state.layer !== "base") item.layer = state.layer;
+  }
 
   function setTool(tool) {
     if (!TOOLS[tool]) tool = "pen";
@@ -1260,6 +1306,7 @@
     if (tool !== "select" && tool !== "fill") {
       /* keep the current selection so handles stay available after placing */
     }
+    if (BRUSH_TOOLS[tool]) state.brush = tool;
     if (tool === "pen" || tool === "eraser" || tool === "fill") {
       /* leave selection; fill clicks a region, pen starts a new stroke on down */
     }
@@ -1270,10 +1317,21 @@
 
   function setNib(n) {
     state.nib = st.clampNib(n);
+    state.size = null;
+    syncToolButtons();
+  }
+
+  function setSize(v) {
+    v = st.cleanWidth(v);
+    state.size = v;
     syncToolButtons();
   }
 
   function syncToolButtons() {
+    ["pencil", "marker", "highlighter", "dropper"].forEach(function (t) {
+      var b = $("btn" + t.charAt(0).toUpperCase() + t.slice(1));
+      if (b) b.classList.toggle("on", state.tool === t);
+    });
     $("btnPen").classList.toggle("on", state.tool === "pen");
     $("btnEraser").classList.toggle("on", state.tool === "eraser");
     $("btnLine").classList.toggle("on", state.tool === "line");
@@ -1288,12 +1346,22 @@
     document.querySelectorAll(".tool.nib").forEach(function (b) {
       b.classList.toggle("on", +b.dataset.nib === state.nib);
     });
-    $("btnUndo").disabled = !hist.canUndo();
-    $("btnRedo").disabled = !hist.canRedo();
+    $("btnUndo").hidden = !hist.canUndo();
+    $("btnRedo").hidden = !hist.canRedo();
+    syncBrushBar();
     $("btnPaper").textContent = paperLabel(state.doc.paper);
   }
 
   $("btnPen").addEventListener("click", function () { setTool("pen"); });
+  $("btnPencil").addEventListener("click", function () { setTool("pencil"); });
+  $("btnMarker").addEventListener("click", function () { setTool("marker"); });
+  $("btnHighlighter").addEventListener("click", function () { setTool("highlighter"); });
+  $("btnDropper").addEventListener("click", function () { setTool("dropper"); });
+  $("brushSize").addEventListener("input", function () { setSize(+$("brushSize").value); });
+  $("brushOpacity").addEventListener("input", function () {
+    state.opacity = Math.max(0.05, Math.min(1, (+$("brushOpacity").value) / 100));
+    syncBrushBar();
+  });
   $("btnEraser").addEventListener("click", function () { setTool("eraser"); });
   $("btnLine").addEventListener("click", function () { setTool("line"); });
   $("btnBox").addEventListener("click", function () { setTool("box"); });
@@ -1327,6 +1395,8 @@
   window.addEventListener("keydown", function (e) {
     if (typingTarget(e.target)) return;
     var key = e.key;
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && key === "\\") { e.preventDefault(); toggleRail(); return; }
+    if ((e.ctrlKey || e.metaKey) && key.toLowerCase() === "s") { e.preventDefault(); saveNow().then(function () { if (!state.dirty) RW.toast("Saved", "success"); }); return; }
     if ((e.ctrlKey || e.metaKey) && key.toLowerCase() === "z") {
       e.preventDefault();
       if (e.shiftKey) redo(); else undo();
@@ -1357,7 +1427,17 @@
       removeShape(state.selected);
       return;
     }
-    if (key === "p" || key === "P") setTool("pen");
+    if (key === "?") { e.preventDefault(); toggleKeys(); return; }
+    if (key === "z" || key === "Z") { if (e.shiftKey) redo(); else undo(); return; }
+    if ((e.ctrlKey || e.metaKey)) return;
+    if (key === "n" || key === "N") setTool("pencil");
+    else if (key === "m" || key === "M") setTool("marker");
+    else if (key === "h" || key === "H") setTool("highlighter");
+    else if (key === "i" || key === "I") setTool("dropper");
+    else if (key === "+" || key === "=") zoomStep(1.2);
+    else if (key === "-" || key === "_") zoomStep(1 / 1.2);
+    else if (key === "0") resetZoom();
+    else if (key === "p" || key === "P") setTool("pen");
     else if (key === "e" || key === "E") setTool("eraser");
     else if (key === "l" || key === "L") setTool("line");
     else if (key === "b" || key === "B") setTool("box");
@@ -1608,4 +1688,497 @@
 
   $("stabilize").value = String(Math.round(state.stabilize * 100));
   boot();
+
+  /* ===================== RW_LUX 20261227 · drawing app chrome ===================== */
+  var SWATCHES = [
+    { name: "Graphite", color: "#2b2a28" },
+    { name: "Rose", color: "#c4606e" },
+    { name: "Brass", color: "#c9a566" },
+    { name: "Teal", color: "#2f9aa1" },
+    { name: "Blue", color: "#4f74d9" },
+    { name: "Green", color: "#4f9a5a" },
+    { name: "Violet", color: "#8a6bd1" },
+    { name: "Cream", color: "#f3ead5" }
+  ];
+  var railShut = false;
+
+  function syncBrushBar() {
+    var size = currentSize();
+    var bs = $("brushSize");
+    if (bs && document.activeElement !== bs) bs.value = String(size);
+    if ($("brushSizeOut")) $("brushSizeOut").textContent = String(Math.round(size * 10) / 10);
+    var op = Math.round((state.opacity == null ? 1 : state.opacity) * 100);
+    if ($("brushOpacity")) $("brushOpacity").value = String(op);
+    if ($("brushOpacityOut")) $("brushOpacityOut").textContent = op + "%";
+    var themeOn = !state.color && !state.faint && !state.accent;
+    $("swatchTheme").classList.toggle("on", themeOn);
+    $("swatchTheme").setAttribute("aria-pressed", themeOn ? "true" : "false");
+    document.querySelectorAll("#swatches .swatch").forEach(function (b) {
+      b.classList.toggle("on", !!state.color && b.dataset.color === state.color);
+    });
+    $("customColor").closest(".custom-color").classList.toggle("on", !!state.color && !SWATCHES.some(function (s) { return s.color === state.color; }));
+    var zl = $("btnZoomReset");
+    if (zl) zl.textContent = Math.round(view.scale * 100) + "%";
+    var pt = $("pageTitle");
+    if (pt) pt.textContent = (state.doc && state.doc.title) || "Untitled";
+  }
+
+  function buildSwatches() {
+    var box = $("swatches");
+    box.textContent = "";
+    SWATCHES.forEach(function (s) {
+      var b = document.createElement("button");
+      b.type = "button";
+      b.className = "swatch";
+      b.dataset.color = s.color;
+      b.style.setProperty("--sw", s.color);
+      b.setAttribute("data-tip", s.name);
+      b.setAttribute("aria-label", s.name);
+      b.addEventListener("click", function () { setColor(s.color); });
+      box.appendChild(b);
+    });
+  }
+
+  function setColor(c) {
+    state.color = st.cleanColor(c) || "";
+    if (state.color) { state.faint = false; state.accent = false; }
+    if (state.tool === "dropper") setTool(state.brush || "pen");
+    syncToolButtons();
+  }
+
+  $("swatchTheme").addEventListener("click", function () {
+    state.color = "";
+    state.faint = false;
+    state.accent = false;
+    syncToolButtons();
+  });
+  $("btnFaint").addEventListener("click", function () { state.color = ""; syncToolButtons(); });
+  $("btnAccent").addEventListener("click", function () { state.color = ""; syncToolButtons(); });
+  $("customColor").addEventListener("input", function () { setColor($("customColor").value); });
+
+  function pickColorAt(clientX, clientY) {
+    try {
+      var dpr = window.devicePixelRatio || 1;
+      var r = canvas.getBoundingClientRect();
+      var x = Math.round((clientX - r.left) * dpr), y = Math.round((clientY - r.top) * dpr);
+      var px = ctx.getImageData(x, y, 1, 1).data;
+      var hex = "#" + [px[0], px[1], px[2]].map(function (v) { return ("0" + v.toString(16)).slice(-2); }).join("");
+      setColor(hex);
+      RW.toast("Picked " + hex.toUpperCase());
+    } catch (err) {
+      RW.toast("Couldn't pick a color there", "error");
+    }
+  }
+
+  /* ---------- zoom ---------- */
+  function zoomStep(f) {
+    var r = canvas.getBoundingClientRect();
+    zoomAt(r.left + r.width / 2, r.top + r.height / 2, view.scale * f);
+    syncBrushBar();
+  }
+  function resetZoom() {
+    view = { x: 0, y: 0, scale: 1 };
+    paint();
+    syncBrushBar();
+  }
+  $("btnZoomIn").addEventListener("click", function () { zoomStep(1.2); });
+  $("btnZoomOut").addEventListener("click", function () { zoomStep(1 / 1.2); });
+  $("btnZoomReset").addEventListener("click", resetZoom);
+  wrap.addEventListener("wheel", function () { setTimeout(syncBrushBar, 0); }, { passive: true });
+
+  /* ---------- rail ---------- */
+  function setRail(shut) {
+    railShut = !!shut;
+    $("app").classList.toggle("is-rail-shut", railShut);
+    $("railShut").setAttribute("aria-expanded", railShut ? "false" : "true");
+    $("railOpen").hidden = !railShut;
+    $("railOpen").setAttribute("aria-expanded", railShut ? "false" : "true");
+    try { localStorage.setItem("cc.skb.rail", railShut ? "shut" : "open"); } catch (err) {}
+    resizeCanvas();
+  }
+  function toggleRail() { setRail(!railShut); }
+  $("railShut").addEventListener("click", toggleRail);
+  $("railOpen").addEventListener("click", toggleRail);
+  try { if (localStorage.getItem("cc.skb.rail") === "shut") setRail(true); } catch (err) {}
+
+  /* ---------- layers ---------- */
+  function layers() { return st.layersOf(state.doc); }
+  function ensureLayers() {
+    if (!Array.isArray(state.doc.layers) || !state.doc.layers.length) return null;
+    return state.doc.layers;
+  }
+  function activeLayer() {
+    var ls = layers();
+    if (!ls.some(function (l) { return l.id === state.layer; })) state.layer = ls[ls.length - 1].id;
+    return state.layer;
+  }
+  var EYE = '<svg class="rw-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.8 12S6.2 5.8 12 5.8 21.2 12 21.2 12 17.8 18.2 12 18.2 2.8 12 2.8 12Z"/><circle cx="12" cy="12" r="2.8"/></svg>';
+  var EYE_OFF = '<svg class="rw-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.8 6.1A9 9 0 0 1 12 5.8c5.8 0 9.2 6.2 9.2 6.2a16 16 0 0 1-2.6 3.3M6.4 7.4C4.1 9 2.8 12 2.8 12s3.4 6.2 9.2 6.2a9 9 0 0 0 4.6-1.3"/><path d="m4 4 16 16"/></svg>';
+
+  function renderLayers() {
+    var ul = $("layerList");
+    if (!ul) return;
+    var ls = layers();
+    var act = activeLayer();
+    ul.textContent = "";
+    ls.slice().reverse().forEach(function (l) {
+      var li = document.createElement("li");
+      li.dataset.id = l.id;
+      if (l.id === act) li.className = "on";
+      if (l.visible === false) li.classList.add("is-hidden");
+      var name = document.createElement("span");
+      name.className = "layer-name";
+      name.textContent = l.name;
+      var eye = document.createElement("button");
+      eye.type = "button";
+      eye.className = "layer-eye";
+      eye.dataset.eye = l.id;
+      eye.innerHTML = l.visible === false ? EYE_OFF : EYE;
+      eye.setAttribute("data-tip", l.visible === false ? "Show layer" : "Hide layer");
+      eye.setAttribute("aria-label", (l.visible === false ? "Show " : "Hide ") + l.name);
+      eye.setAttribute("aria-pressed", l.visible === false ? "false" : "true");
+      li.appendChild(name);
+      li.appendChild(eye);
+      ul.appendChild(li);
+    });
+  }
+  function writeLayers(ls) {
+    state.doc.layers = ls;
+  }
+  function addLayer() {
+    var ls = layers().map(function (l) { return { id: l.id, name: l.name, visible: l.visible }; });
+    var n = ls.length + 1;
+    var id = "ly-" + Date.now().toString(16).slice(-6) + Math.random().toString(16).slice(2, 5);
+    ls.push({ id: id, name: "Layer " + n, visible: true });
+    writeLayers(ls);
+    state.layer = id;
+    hist.push(state.doc);
+    renderLayers();
+    scheduleSave();
+    RW.toast("Added Layer " + n, "success");
+  }
+  function toggleLayerVisible(id) {
+    var ls = layers().map(function (l) { return { id: l.id, name: l.name, visible: l.visible }; });
+    ls.forEach(function (l) { if (l.id === id) l.visible = l.visible === false; });
+    writeLayers(ls);
+    hist.push(state.doc);
+    renderLayers();
+    paint();
+    scheduleSave();
+  }
+  function layerHasContent(id) {
+    return (state.doc.strokes || []).some(function (s) { return st.layerOf(s) === id; }) ||
+      (state.doc.shapes || []).some(function (s) { return st.layerOf(s) === id; });
+  }
+  function deleteLayer(id) {
+    var ls = layers();
+    if (ls.length < 2) return;
+    var run = function () {
+      var keep = ls.filter(function (l) { return l.id !== id; });
+      state.doc.strokes = (state.doc.strokes || []).filter(function (s) { return st.layerOf(s) !== id; });
+      state.doc.shapes = (state.doc.shapes || []).filter(function (s) { return st.layerOf(s) !== id; });
+      writeLayers(keep);
+      if (state.layer === id) state.layer = keep[keep.length - 1].id;
+      hist.push(state.doc);
+      renderLayers();
+      paint();
+      scheduleSave();
+    };
+    if (!layerHasContent(id)) { run(); return; }
+    pendingConfirm = { kind: "layer", run: run };
+    $("confirmTitle").textContent = "Delete this layer?";
+    $("confirmNote").textContent = "Everything drawn on this layer will be removed. You can still undo afterwards.";
+    $("confirmOk").textContent = "Delete";
+    $("confirmDlg").showModal();
+  }
+  function mergeLayerDown(id) {
+    var ls = layers();
+    var idx = ls.findIndex(function (l) { return l.id === id; });
+    if (idx <= 0) return;
+    var below = ls[idx - 1].id;
+    function relayer(item) {
+      if (st.layerOf(item) !== id) return;
+      if (below === "base") delete item.layer; else item.layer = below;
+    }
+    (state.doc.strokes || []).forEach(relayer);
+    (state.doc.shapes || []).forEach(relayer);
+    writeLayers(ls.filter(function (l) { return l.id !== id; }));
+    if (state.layer === id) state.layer = below;
+    hist.push(state.doc);
+    renderLayers();
+    paint();
+    scheduleSave();
+  }
+  function askLayerName(id) {
+    var l = layers().filter(function (x) { return x.id === id; })[0];
+    if (!l) return;
+    var dlg = $("nameDlg");
+    dlg.dataset.mode = "layer";
+    dlg.dataset.id = id;
+    $("nameDlgTitle").textContent = "Rename layer";
+    $("nameOk").textContent = "Save";
+    $("nameHint").hidden = true;
+    $("nameInput").value = l.name;
+    dlg.showModal();
+    $("nameInput").focus();
+    $("nameInput").select();
+  }
+  $("btnAddLayer").addEventListener("click", addLayer);
+  $("layerList").addEventListener("click", function (e) {
+    var eye = e.target.closest("[data-eye]");
+    if (eye) { toggleLayerVisible(eye.dataset.eye); return; }
+    var li = e.target.closest("li");
+    if (!li) return;
+    state.layer = li.dataset.id;
+    renderLayers();
+  });
+  $("layerList").addEventListener("dblclick", function (e) {
+    var li = e.target.closest("li");
+    if (li && !e.target.closest("[data-eye]")) askLayerName(li.dataset.id);
+  });
+  // Layer rename rides the same name dialog.
+  $("nameForm").addEventListener("submit", function (e) {
+    if ($("nameDlg").dataset.mode !== "layer") return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    var id = $("nameDlg").dataset.id;
+    var name = $("nameInput").value.trim() || "Layer";
+    $("nameDlg").close();
+    writeLayers(layers().map(function (l) { return { id: l.id, name: l.id === id ? name.slice(0, 40) : l.name, visible: l.visible }; }));
+    hist.push(state.doc);
+    renderLayers();
+    scheduleSave();
+  }, true);
+  // Layer delete confirmation rides the confirm dialog.
+  $("confirmForm").addEventListener("submit", function (e) {
+    if (!pendingConfirm || pendingConfirm.kind !== "layer") return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    var run = pendingConfirm.run;
+    pendingConfirm = null;
+    $("confirmDlg").close();
+    run();
+  }, true);
+
+  // New strokes and shapes land on the active layer; the eraser only touches the active layer.
+  var _commitStroke = commitStroke;
+  commitStroke = function (stroke) {
+    if (stroke && stroke.tool === "eraser") {
+      var act = activeLayer();
+      var all = state.doc.strokes || [];
+      var mine = all.filter(function (s) { return st.layerOf(s) === act; });
+      var rest = all.filter(function (s) { return st.layerOf(s) !== act; });
+      var keptShapes = (state.doc.shapes || []).filter(function (s) { return st.layerOf(s) !== act; });
+      var myShapes = (state.doc.shapes || []).filter(function (s) { return st.layerOf(s) === act; });
+      state.doc.strokes = mine;
+      state.doc.shapes = myShapes;
+      state.doc.strokes = rest.concat(st.applyEraser(mine, stroke, true));
+      eraseShapesAlong(stroke);
+      state.doc.shapes = keptShapes.concat(state.doc.shapes || []);
+      state.doc.modified = st.nowIso();
+      hist.push(state.doc);
+      paint();
+      scheduleSave();
+      syncToolButtons();
+      return;
+    }
+    _commitStroke(stroke);
+  };
+
+  /* ---------- menus ---------- */
+  var menuEl = $("rwMenu");
+  var menuOwner = null;
+  function closeMenu() {
+    if (menuEl.hidden) return;
+    menuEl.hidden = true;
+    if (menuOwner) menuOwner.setAttribute("aria-expanded", "false");
+    menuOwner = null;
+  }
+  function openMenu(items, x, y, owner) {
+    if (owner && menuOwner === owner && !menuEl.hidden) { closeMenu(); return; }
+    closeMenu();
+    menuEl.textContent = "";
+    items.forEach(function (it) {
+      if (!it) return;
+      if (it.sep) {
+        if (!menuEl.children.length || menuEl.lastElementChild.classList.contains("rw-menu-sep")) return;
+        var sep = document.createElement("div");
+        sep.className = "rw-menu-sep";
+        menuEl.appendChild(sep);
+        return;
+      }
+      if (it.head) {
+        var h = document.createElement("div");
+        h.className = "rw-menu-head";
+        h.textContent = it.head;
+        menuEl.appendChild(h);
+        return;
+      }
+      var b = document.createElement("button");
+      b.type = "button";
+      b.setAttribute("role", "menuitem");
+      if (it.danger) b.className = "is-danger";
+      if (it.icon) b.appendChild(RW.icon(it.icon));
+      var lab = document.createElement("span");
+      lab.className = "rw-menu-label";
+      lab.textContent = it.label;
+      b.appendChild(lab);
+      if (it.key) {
+        var k = document.createElement("span");
+        k.className = "rw-menu-key";
+        k.textContent = it.key;
+        b.appendChild(k);
+      }
+      b.addEventListener("click", function () { closeMenu(); it.run(); });
+      menuEl.appendChild(b);
+    });
+    while (menuEl.lastElementChild && menuEl.lastElementChild.classList.contains("rw-menu-sep")) menuEl.lastElementChild.remove();
+    menuEl.hidden = false;
+    var r = menuEl.getBoundingClientRect();
+    menuEl.style.left = Math.max(6, Math.min(x, window.innerWidth - r.width - 6)) + "px";
+    menuEl.style.top = Math.max(6, Math.min(y, window.innerHeight - r.height - 6)) + "px";
+    menuOwner = owner || null;
+    if (owner) owner.setAttribute("aria-expanded", "true");
+    var first = menuEl.querySelector("button");
+    if (first && owner) first.focus();
+  }
+  document.addEventListener("pointerdown", function (e) {
+    if (!menuEl.hidden && !menuEl.contains(e.target) && !(menuOwner && menuOwner.contains(e.target))) closeMenu();
+  }, true);
+  window.addEventListener("blur", closeMenu);
+  window.addEventListener("resize", closeMenu);
+
+  function historyItems() {
+    return [
+      hist.canUndo() ? { label: "Undo", icon: "undo", key: "Ctrl+Z", run: undo } : null,
+      hist.canRedo() ? { label: "Redo", icon: "redo", key: "Ctrl+Shift+Z", run: redo } : null
+    ];
+  }
+  function pageEmpty() {
+    return !(state.doc.strokes || []).length && !(state.doc.shapes || []).length;
+  }
+
+  $("btnMore").addEventListener("click", function () {
+    var r = $("btnMore").getBoundingClientRect();
+    openMenu([
+      { label: "Rename sketch", icon: "rename", key: "F2", run: function () { promptRename(state.doc.id); } },
+      { label: "Duplicate sketch", icon: "copy", run: function () { duplicateSketch(state.doc.id); } },
+      { sep: true },
+      { label: "Paper: " + paperLabel(state.doc.paper), icon: "paper", key: "G", run: cyclePaper },
+      { label: "Reset zoom", icon: "search", key: "0", run: resetZoom },
+      { sep: true },
+      { label: "Keyboard shortcuts", icon: "keyboard", key: "?", run: toggleKeys },
+      pageEmpty() ? null : { sep: true },
+      pageEmpty() ? null : { label: "Clear page", icon: "trash", danger: true, run: confirmClear }
+    ], r.right - 210, r.bottom + 6, $("btnMore"));
+  });
+
+  document.addEventListener("contextmenu", function (e) {
+    var t = e.target;
+    if (t.closest && t.closest("input, textarea, [contenteditable]")) return; // keep the shared spelling / edit menu
+    var row = t.closest && t.closest("#sketchList li");
+    var layer = t.closest && t.closest("#layerList li");
+    e.preventDefault();
+    if (row) {
+      var id = row.dataset.id;
+      openMenu([
+        { label: "Open", icon: "open", run: function () { if (id !== state.doc.id) openSketch(id); } },
+        { label: "Rename", icon: "rename", key: "F2", run: function () { promptRename(id); } },
+        { label: "Duplicate", icon: "copy", run: function () { duplicateSketch(id); } },
+        { sep: true },
+        { label: "Delete", icon: "trash", danger: true, run: function () { confirmDelete(id); } }
+      ].filter(function (it) { return !(it.label === "Open" && id === state.doc.id); }), e.clientX, e.clientY);
+      return;
+    }
+    if (layer) {
+      var lid = layer.dataset.id;
+      var ls = layers();
+      var l = ls.filter(function (x) { return x.id === lid; })[0];
+      var idx = ls.findIndex(function (x) { return x.id === lid; });
+      state.layer = lid;
+      renderLayers();
+      openMenu([
+        { label: "Rename layer", icon: "rename", run: function () { askLayerName(lid); } },
+        { label: l && l.visible === false ? "Show layer" : "Hide layer", icon: l && l.visible === false ? "eye" : "eye-off", run: function () { toggleLayerVisible(lid); } },
+        idx > 0 ? { label: "Merge down", icon: "layers", run: function () { mergeLayerDown(lid); } } : null,
+        ls.length > 1 ? { sep: true } : null,
+        ls.length > 1 ? { label: "Delete layer", icon: "trash", danger: true, run: function () { deleteLayer(lid); } } : null
+      ], e.clientX, e.clientY);
+      return;
+    }
+    if (t.closest && (t.closest("#paperWrap"))) {
+      var items = historyItems();
+      if (state.selected) items.push({ label: "Delete selected shape", icon: "trash", key: "Delete", danger: true, run: function () { removeShape(state.selected); } });
+      if (items.length) items.push({ sep: true });
+      items.push({ label: "Pen", icon: "pen", key: "P", run: function () { setTool("pen"); } });
+      items.push({ label: "Eraser", icon: "eraser", key: "E", run: function () { setTool("eraser"); } });
+      items.push({ label: "Paper: " + paperLabel(state.doc.paper), icon: "paper", key: "G", run: cyclePaper });
+      items.push({ sep: true });
+      items.push({ label: "Export…", icon: "export", run: openExport });
+      openMenu(items, e.clientX, e.clientY);
+      return;
+    }
+  });
+
+  /* cartridge menu (standalone): Dress-up… is owned by the skin loader on [data-deck-menu]; add Restart */
+  $("cartBtn").addEventListener("click", function () {
+    if (window.__dsc) return; // the skin loader opens its own Dress-up menu on the cartridge
+    var r = $("cartBtn").getBoundingClientRect();
+    openMenu([{ label: "Restart ROM", icon: "reset", run: function () { location.reload(); } }], r.left, r.bottom + 6, $("cartBtn"));
+  });
+
+  window.addEventListener("keydown", function (e) {
+    if (e.key === "Escape" && !menuEl.hidden) { e.stopPropagation(); closeMenu(); return; }
+    if (typingTarget(e.target)) return;
+    if (e.key === "F2") { e.preventDefault(); promptRename(state.doc.id); }
+  }, true);
+
+  /* ---------- shortcut sheet ---------- */
+  var KEYS = [
+    ["Drawing", [["Pencil", "N"], ["Pen", "P"], ["Marker", "M"], ["Highlighter", "H"], ["Eraser", "E"], ["Eyedropper", "I"]]],
+    ["Shapes", [["Line (Shift snaps 15°)", "L"], ["Box (Shift for a square)", "B"], ["Circle", "C or O"], ["Fill", "F"], ["Select and edit", "V"], ["Deselect", "Esc or Enter"], ["Delete selected shape", "Delete"]]],
+    ["Brush", [["Thinner / thicker nib", "[ / ]"], ["Smooth strokes", "Smooth slider"]]],
+    ["View", [["Pan", "Space-drag or middle-drag"], ["Zoom", "Wheel or pinch"], ["Zoom in / out", "+ / -"], ["Reset zoom", "0"], ["Cycle paper", "G"], ["Show or hide sketches", "Ctrl+\\"]]],
+    ["History and files", [["Undo", "Ctrl+Z or Z"], ["Redo", "Ctrl+Shift+Z, Ctrl+Y or Shift+Z"], ["Save now", "Ctrl+S"], ["Rename sketch", "F2"], ["Keyboard shortcuts", "?"]]]
+  ];
+  function toggleKeys() {
+    var dlg = $("keysDlg");
+    if (dlg.open) { dlg.close(); return; }
+    var g = $("keysGrid");
+    g.textContent = "";
+    KEYS.forEach(function (sec) {
+      var h = document.createElement("div");
+      h.className = "keys-sec";
+      h.textContent = sec[0];
+      g.appendChild(h);
+      sec[1].forEach(function (row) {
+        var a = document.createElement("span");
+        a.textContent = row[0];
+        var k = document.createElement("kbd");
+        k.textContent = row[1];
+        g.appendChild(a);
+        g.appendChild(k);
+      });
+    });
+    dlg.showModal();
+    dlg.scrollTop = 0;
+  }
+  $("keysClose").addEventListener("click", function () { $("keysDlg").close(); });
+
+  /* refresh chrome after every paint-affecting change */
+  var _renderList = renderList;
+  renderList = function () {
+    _renderList();
+    renderLayers();
+    syncBrushBar();
+  };
+  var _paint = paint;
+  paint = function () {
+    _paint();
+    var zl = $("btnZoomReset");
+    if (zl) zl.textContent = Math.round(view.scale * 100) + "%";
+  };
+  buildSwatches();
+  renderLayers();
+  syncBrushBar();
 })();

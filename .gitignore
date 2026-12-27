@@ -3,3 +3,4 @@ data/
 *.pyc
 desk-server.log
 .pytest_cache/
+proof-shots

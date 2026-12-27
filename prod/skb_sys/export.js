@@ -11,7 +11,7 @@
   function strokeOptions(stroke, last) {
     var lib = freehand();
     var size = lib.st.nibSize(stroke.nib);
-    return {
+    var base = {
       size: size,
       thinning: 0.55,
       smoothing: 0.45,
@@ -21,6 +21,21 @@
       start: { cap: true, taper: 0 },
       end: { cap: true, taper: 0 }
     };
+    // Brushes and free sizes only change strokes that carry them; older strokes keep the original outline.
+    if (lib.st.brushOptions && ((stroke && stroke.brush) || (stroke && stroke.width != null))) {
+      return lib.st.brushOptions(stroke, base);
+    }
+    return base;
+  }
+
+  function strokeLook(stroke, theme, style) {
+    var lib = freehand();
+    if (lib.st.lookOf) return lib.st.lookOf(stroke, theme, style);
+    return null;
+  }
+
+  function hasLook(item) {
+    return !!(item && (item.brush || item.color || item.opacity != null));
   }
 
   function outlineFor(stroke, last) {
@@ -57,7 +72,13 @@
     var lib = freehand();
     if (!shape) return "";
     var col = colorForWeight(shape.weight, theme, style);
-    var w = lib.st.nibSize(shape.nib || 2);
+    var shapeOpacity = 1;
+    if (shape.color || shape.opacity != null) {
+      var lk = lib.st.lookOf(shape, theme, style);
+      col = { fill: lk.fill, alpha: lk.alpha };
+      shapeOpacity = 1;
+    }
+    var w = shape.width != null && lib.st.strokeSize ? lib.st.strokeSize(shape) : lib.st.nibSize(shape.nib || 2);
     var glow = (style === "themed" && theme.glow > 0 && shape.weight !== "faint") ? ' filter="url(#skb-glow)"' : "";
     var stroke = ' stroke="' + xmlEscape(col.fill) + '" stroke-opacity="' + col.alpha + '" stroke-width="' + w + '" stroke-linecap="round" stroke-linejoin="round"';
     var fillNone = ' fill="none"';
@@ -85,7 +106,11 @@
     var lib = freehand();
     if (!shape) return;
     var col = colorForWeight(shape.weight, theme, style);
-    var w = lib.st.nibSize(shape.nib || 2);
+    if ((shape.color || shape.opacity != null) && lib.st.lookOf) {
+      var lk2 = lib.st.lookOf(shape, theme, style);
+      col = { fill: lk2.fill, alpha: lk2.alpha };
+    }
+    var w = shape.width != null && lib.st.strokeSize ? lib.st.strokeSize(shape) : lib.st.nibSize(shape.nib || 2);
     ctx.save();
     if (style === "plain") {
       ctx.strokeStyle = "#000000";
@@ -176,29 +201,42 @@
         parts.push("  </filter>");
       }
     }
-    var strokes = (doc && doc.strokes) || [];
-    var i, s, d, fill, opacity, filter;
-    for (i = 0; i < strokes.length; i++) {
-      s = strokes[i];
-      if (!s || s.tool === "eraser") continue;
-      d = pathFor(s, true);
-      if (!d) continue;
-      if (style === "plain") {
-        fill = "currentColor";
-        opacity = s.weight === "faint" ? 0.4 : 1;
-        filter = "";
-      } else {
-        fill = s.weight === "faint" ? faint : ink;
-        opacity = s.weight === "faint" ? faintAlpha : inkAlpha;
-        filter = (glow > 0 && s.weight !== "faint") ? ' filter="url(#skb-glow)"' : "";
-      }
-      parts.push('  <path fill="' + xmlEscape(fill) + '" fill-opacity="' + opacity + '" stroke="none"' + filter + ' d="' + d + '"/>');
+    var groups = lib.st.layeredItems ? lib.st.layeredItems(doc) : null;
+    if (!groups) {
+      groups = [{ items: ((doc && doc.strokes) || []).map(function (x) { return { kind: "stroke", item: x }; })
+        .concat(((doc && doc.shapes) || []).map(function (x) { return { kind: "shape", item: x }; })) }];
     }
-    var shapes = (doc && doc.shapes) || [];
-    var si, sg;
-    for (si = 0; si < shapes.length; si++) {
-      sg = svgForShape(shapes[si], theme, style);
-      if (sg) parts.push(sg);
+    var i, s, d, fill, opacity, filter, gi, entry, blend, sg;
+    for (gi = 0; gi < groups.length; gi++) {
+      for (i = 0; i < groups[gi].items.length; i++) {
+        entry = groups[gi].items[i];
+        if (entry.kind === "shape") {
+          sg = svgForShape(entry.item, theme, style);
+          if (sg) parts.push(sg);
+          continue;
+        }
+        s = entry.item;
+        if (!s || s.tool === "eraser") continue;
+        d = pathFor(s, true);
+        if (!d) continue;
+        blend = "";
+        if (hasLook(s)) {
+          var lk = strokeLook(s, theme, style);
+          fill = lk.fill;
+          opacity = lk.alpha;
+          filter = (glow > 0 && s.weight !== "faint" && !lk.multiply) ? ' filter="url(#skb-glow)"' : "";
+          if (lk.multiply) blend = ' style="mix-blend-mode:multiply"';
+        } else if (style === "plain") {
+          fill = "currentColor";
+          opacity = s.weight === "faint" ? 0.4 : 1;
+          filter = "";
+        } else {
+          fill = s.weight === "faint" ? faint : ink;
+          opacity = s.weight === "faint" ? faintAlpha : inkAlpha;
+          filter = (glow > 0 && s.weight !== "faint") ? ' filter="url(#skb-glow)"' : "";
+        }
+        parts.push('  <path fill="' + xmlEscape(fill) + '" fill-opacity="' + opacity + '" stroke="none"' + filter + blend + ' d="' + d + '"/>');
+      }
     }
     parts.push("</svg>");
     return parts.join("\n") + "\n";
@@ -260,10 +298,19 @@
     } else {
       ctx.clearRect(bounds.x, bounds.y, bounds.w, bounds.h);
     }
-    var strokes = (doc && doc.strokes) || [];
+    var groups2 = lib.st.layeredItems ? lib.st.layeredItems(doc) : [{ items: ((doc && doc.strokes) || []).map(function (x) { return { kind: "stroke", item: x }; })
+      .concat(((doc && doc.shapes) || []).map(function (x) { return { kind: "shape", item: x }; })) }];
+    var flat = [];
+    groups2.forEach(function (g) { flat = flat.concat(g.items); });
+    var strokes = flat.filter(function (x) { return x.kind === "stroke"; }).map(function (x) { return x.item; });
+    var order = flat;
     var i, s, outline, j, glow;
-    for (i = 0; i < strokes.length; i++) {
-      s = strokes[i];
+    for (var oi = 0; oi < order.length; oi++) {
+      if (order[oi].kind === "shape") {
+        drawShapeOnCanvas(ctx, order[oi].item, theme, style);
+        continue;
+      }
+      s = order[oi].item;
       if (!s || s.tool === "eraser") continue;
       outline = outlineFor(s, true);
       if (!outline.length) continue;
@@ -271,7 +318,15 @@
       ctx.moveTo(outline[0][0], outline[0][1]);
       for (j = 1; j < outline.length; j++) ctx.lineTo(outline[j][0], outline[j][1]);
       ctx.closePath();
-      if (style === "plain") {
+      ctx.globalCompositeOperation = "source-over";
+      if (hasLook(s)) {
+        var lk3 = strokeLook(s, theme, style);
+        ctx.globalAlpha = lk3.alpha;
+        ctx.fillStyle = lk3.fill === "currentColor" ? "#000000" : lk3.fill;
+        ctx.shadowColor = "transparent";
+        ctx.shadowBlur = 0;
+        if (lk3.multiply && style === "themed") ctx.globalCompositeOperation = "multiply";
+      } else if (style === "plain") {
         ctx.globalAlpha = s.weight === "faint" ? 0.4 : 1;
         ctx.fillStyle = "#000000";
         ctx.shadowColor = "transparent";
@@ -292,9 +347,7 @@
       }
       ctx.fill();
     }
-    var shapes = (doc && doc.shapes) || [];
-    var si;
-    for (si = 0; si < shapes.length; si++) drawShapeOnCanvas(ctx, shapes[si], theme, style);
+    ctx.globalCompositeOperation = "source-over";
     ctx.restore();
     return bounds;
   }

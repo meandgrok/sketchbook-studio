@@ -173,6 +173,9 @@ def create_sketch(title: str = "Untitled", paper: str = "plain",
         return doc
 
 
+_RESERVED_DOC_KEYS = {"version", "id", "title", "created", "modified", "paper", "strokes", "shapes", "layers"}
+
+
 def save_sketch(sid: str, incoming: dict[str, Any]) -> dict[str, Any] | None:
     if not ID_RE.fullmatch(sid):
         return None
@@ -203,6 +206,18 @@ def save_sketch(sid: str, incoming: dict[str, Any]) -> dict[str, Any] | None:
             "strokes": strokes,
             "shapes": shapes,
         }
+        # Keep extra top-level fields (e.g. drawing layers) that this server does not interpret.
+        for src in (existing, incoming):
+            for key, val in src.items():
+                if key not in doc and key not in _RESERVED_DOC_KEYS:
+                    doc[key] = val
+        if "layers" not in incoming and isinstance(existing.get("layers"), list):
+            doc["layers"] = existing["layers"]
+        elif "layers" in incoming:
+            if isinstance(incoming.get("layers"), list):
+                doc["layers"] = incoming["layers"]
+            else:
+                doc.pop("layers", None)
         _atomic_json(sketch_path(sid), doc)
         return doc
 
@@ -225,9 +240,15 @@ def duplicate_sketch(sid: str) -> dict[str, Any] | None:
     title = clean_title(src.get("title"))
     if not title.endswith(" copy"):
         title = (title + " copy")[:80]
-    return create_sketch(title=title, paper=clean_paper(src.get("paper")),
-                         strokes=list(src.get("strokes") or []),
-                         shapes=list(src.get("shapes") or []))
+    doc = create_sketch(title=title, paper=clean_paper(src.get("paper")),
+                        strokes=list(src.get("strokes") or []),
+                        shapes=list(src.get("shapes") or []))
+    extra = {k: v for k, v in src.items() if k not in _RESERVED_DOC_KEYS or k == "layers"}
+    if extra:
+        doc.update(extra)
+        with _lock:
+            _atomic_json(sketch_path(doc["id"]), doc)
+    return doc
 
 
 def delete_sketch(sid: str) -> bool:
