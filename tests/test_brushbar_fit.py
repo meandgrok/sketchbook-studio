@@ -1,11 +1,14 @@
 """roseIMG brush bar fit (20261227): every visible control inside #brushBar sits inside the pill.
 
 In Orbital Obsidian (cc.dex) and Solar Alabaster (cc.dxl), with Undo and Redo showing, at
-1100x760 and at 980x760 and 980x700 with the sketches rail open and shut:
+1100x760, 1100x700, 1050x760, 980x760 and 980x700 with the sketches rail open and shut,
+both with the default 20px canvas inset and with the canvas inset to 64px (the narrower canvas
+Proof measured, where the 1100px bar used to spill once Redo appeared):
   child.left >= bar.left + 8 and child.right <= bar.right - 8 for every visible descendant,
   bar.scrollWidth <= bar.clientWidth (nothing spills past the pill),
-  bar.left >= toolDock.right + 6 and no control overlaps the left tool dock,
-  the bar stays inside the canvas, dividers stay visible, and at 1100x760 the bar keeps two rows.
+  bar.left >= toolDock.right + 8 and no control overlaps the left tool dock,
+  the bar stays inside the canvas, dividers stay visible, and at 1100x760 with the default inset
+  the bar keeps two rows.
 Needs Playwright (python) and Chromium. Skins come from the page's dsc loader when reachable.
 """
 import os
@@ -78,7 +81,7 @@ def check(label, m, two_rows):
         problems.append("controls outside the pill: " + "; ".join(str(x) for x in m["bad"][:6]))
     if m["sw"] > m["cw"]:
         problems.append(f"bar content spills: scrollWidth {m['sw']} > clientWidth {m['cw']}")
-    if m["bar"][0] < m["dockRight"] + 6:
+    if m["bar"][0] < m["dockRight"] + 8:
         problems.append(f"bar too close to tool dock: bar.left {m['bar'][0]:.1f} dock.right {m['dockRight']:.1f}")
     if m["dockHits"]:
         problems.append("controls overlap the tool dock: " + ", ".join(str(x) for x in m["dockHits"][:6]))
@@ -123,32 +126,37 @@ def main():
                 time.sleep(0.1)
         with sync_playwright() as p:
             browser = p.chromium.launch()
-            for W, H in ((1100, 760), (980, 760), (980, 700)):
-                for skin, name in (("cc.dex", "Orbital Obsidian"), ("cc.dxl", "Solar Alabaster")):
-                    pg = browser.new_page(viewport={"width": W, "height": H})
-                    pg.goto(base)
-                    pg.wait_for_timeout(900)
-                    pg.evaluate("s => { if (window.__dsc && window.__dsc.pick) window.__dsc.pick(s); }", skin)
-                    pg.wait_for_timeout(500)
-                    set_rail(pg, False)
-                    if pg.locator("#btnNew").is_visible():
-                        pg.click("#btnNew")
-                        if pg.locator("#nameDlg[open]").count():
-                            pg.fill("#nameInput", "Bar fit")
-                            pg.click("#nameOk")
+            for inset in (20, 64):
+                for W, H in ((1100, 760), (1100, 700), (1050, 760), (980, 760), (980, 700)):
+                    for skin, name in (("cc.dex", "Orbital Obsidian"), ("cc.dxl", "Solar Alabaster")):
+                        pg = browser.new_page(viewport={"width": W, "height": H})
+                        pg.goto(base)
+                        pg.wait_for_timeout(900)
+                        pg.evaluate("s => { if (window.__dsc && window.__dsc.pick) window.__dsc.pick(s); }", skin)
                         pg.wait_for_timeout(500)
-                    bg = pg.evaluate("getComputedStyle(document.body).backgroundColor")
-                    want = {"cc.dex": "rgb(7, 10, 15)", "cc.dxl": "rgb(255, 255, 255)"}[skin]
-                    print(f"{W}x{H} {name}: " + ("skin confirmed" if bg == want else f"warning, skin not confirmed ({bg})"))
-                    stroke(pg, 150)
-                    stroke(pg, 220)
-                    pg.keyboard.press("Control+z")
-                    pg.wait_for_timeout(300)
-                    for shut in (False, True):
-                        set_rail(pg, shut)
-                        m = pg.evaluate(MEASURE)
-                        ok &= check(f"{W}x{H} {name} rail {'shut' if shut else 'open'}", m, two_rows=(W == 1100))
-                    pg.close()
+                        if inset != 20:
+                            pg.add_style_tag(content=".paper-wrap { margin-left: %dpx !important; margin-right: %dpx !important; }" % (inset, inset))
+                            pg.wait_for_timeout(200)
+                        set_rail(pg, False)
+                        if pg.locator("#btnNew").is_visible():
+                            pg.click("#btnNew")
+                            if pg.locator("#nameDlg[open]").count():
+                                pg.fill("#nameInput", "Bar fit")
+                                pg.click("#nameOk")
+                            pg.wait_for_timeout(500)
+                        bg = pg.evaluate("getComputedStyle(document.body).backgroundColor")
+                        want = {"cc.dex": "rgb(7, 10, 15)", "cc.dxl": "rgb(255, 255, 255)"}[skin]
+                        print(f"{W}x{H} {name}: " + ("skin confirmed" if bg == want else f"warning, skin not confirmed ({bg})"))
+                        stroke(pg, 150)
+                        stroke(pg, 220)
+                        pg.keyboard.press("Control+z")
+                        pg.wait_for_timeout(300)
+                        for shut in (False, True):
+                            set_rail(pg, shut)
+                            m = pg.evaluate(MEASURE)
+                            ok &= check(f"{W}x{H} {name} inset {inset} rail {'shut' if shut else 'open'}", m,
+                                        two_rows=(W == 1100 and inset == 20))
+                        pg.close()
             browser.close()
     finally:
         proc.terminate()

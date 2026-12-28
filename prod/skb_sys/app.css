@@ -291,11 +291,16 @@ button.ghost:hover { background: var(--rw-btn-hover); }
 .brush-bar label.stab { gap: 5px; }
 .brush-bar label.stab input { width: 52px; }
 
-/* Narrow windows (below the 1100px default): let a brush bar row fold onto a second line
-   instead of spilling past the pill, e.g. 980px wide with the sketches rail open. */
-@media (max-width: 1099px) {
-  .brush-bar .bar-row { flex-wrap: wrap; max-width: 100%; row-gap: 2px; justify-content: center; }
-}
+/* Let a brush bar row fold onto a second line instead of spilling past the pill whenever the
+   canvas strip is too narrow for it, at any window width: e.g. 980px wide with the sketches rail
+   open, or 1100px wide with the rail open once Undo and Redo both show (and the canvas is inset
+   more than the 20px default). Row 1 is tightened a little (8px side padding, 4px row gap, 1px
+   divider margins, 2px tool-group gap) so with Undo + Redo it keeps about 28px of spare width
+   inside the 1100px default canvas strip with the rail open, and stays on one line. */
+.brush-bar { padding: 6px 8px; }
+.brush-bar .bar-row { gap: 4px; flex-wrap: wrap; max-width: 100%; row-gap: 2px; justify-content: center; }
+.brush-bar .dock-sep { margin: 0 1px; }
+.brush-bar .tool-group { gap: 2px; }
 
 /* HIG 02, Borderless ghost icons: the canvas-head overflow button is a quiet ghost at rest. */
 #btnMore { background: transparent; border-color: transparent; }
