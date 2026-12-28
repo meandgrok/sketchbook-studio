@@ -1405,7 +1405,7 @@
 
   function setTool(tool) {
     if (!TOOLS[tool]) tool = "pen";
-    var wasBrush = state.brush;
+    var wasTool = state.tool;
     state.tool = tool;
     if (state.tool !== "eraser") state.toolBeforeEraser = state.tool;
     Object.keys(TOOLS).forEach(function (t) {
@@ -1415,11 +1415,10 @@
       /* keep the current selection so handles stay available after placing */
     }
     if (BRUSH_TOOLS[tool]) state.brush = tool;
-    // Airbrush starts soft (5); leaving it for a crisp brush returns Soft to 0.
-    if (BRUSH_TOOLS[tool] && tool !== wasBrush) {
-      if (tool === "airbrush" && !(state.blur > 0)) state.blur = 5;
-      else if (wasBrush === "airbrush" && tool !== "airbrush") state.blur = 0;
-    }
+    // Airbrush starts soft (5); leaving it for any other tool (brushes, eraser, shapes,
+    // fill, dropper, select) returns Soft to 0, so shapes never inherit its softness.
+    if (tool === "airbrush" && wasTool !== "airbrush" && !(state.blur > 0)) state.blur = 5;
+    else if (wasTool === "airbrush" && tool !== "airbrush") state.blur = 0;
     if (tool === "pen" || tool === "eraser" || tool === "fill") {
       /* leave selection; fill clicks a region, pen starts a new stroke on down */
     }

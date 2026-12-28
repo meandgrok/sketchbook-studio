@@ -290,3 +290,14 @@ button.ghost:hover { background: var(--rw-btn-hover); }
 .brush-bar .dock-sep { margin: 0 2px; }
 .brush-bar label.stab { gap: 5px; }
 .brush-bar label.stab input { width: 52px; }
+
+/* Narrow windows (below the 1100px default): let a brush bar row fold onto a second line
+   instead of spilling past the pill, e.g. 980px wide with the sketches rail open. */
+@media (max-width: 1099px) {
+  .brush-bar .bar-row { flex-wrap: wrap; max-width: 100%; row-gap: 2px; justify-content: center; }
+}
+
+/* HIG 02, Borderless ghost icons: the canvas-head overflow button is a quiet ghost at rest. */
+#btnMore { background: transparent; border-color: transparent; }
+#btnMore:hover, #btnMore:focus-visible, #btnMore[aria-expanded="true"] { background: var(--rw-btn-hover); }
+#btnMore:focus-visible { outline: 2px solid var(--rw-accent-line); outline-offset: 1px; }
