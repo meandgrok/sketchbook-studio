@@ -280,3 +280,13 @@ button.ghost:hover { background: var(--rw-btn-hover); }
 .brush-bar label.stab input { width: 56px; }
 #keysDlg .keys-col > span, #keysDlg .keys-col > kbd { white-space: nowrap; }
 #keysDlg { max-width: 680px; }
+
+/* Brush bar fit (20261227): history + zoom + Clear moved up beside the nibs so row 2
+   (Size, Opacity, Soft, Smooth, Paper) no longer spills past the pill. The pill is sized
+   to its content and centered in the canvas strip to the right of the tool dock. */
+.brush-bar { left: 72px; right: 8px; transform: none; margin-inline: auto; width: max-content; max-width: calc(100% - 80px); box-sizing: border-box; padding: 6px 16px; }
+.brush-bar .bar-row { gap: 5px; }
+.brush-bar .bar-row > *, .brush-bar .tool-group > *, .brush-bar label.stab > * { flex-shrink: 0; }
+.brush-bar .dock-sep { margin: 0 2px; }
+.brush-bar label.stab { gap: 5px; }
+.brush-bar label.stab input { width: 52px; }

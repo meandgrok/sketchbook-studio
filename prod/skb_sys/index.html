@@ -105,6 +105,15 @@
             <button type="button" class="tool nib on" data-nib="2" data-tip="Medium nib" aria-label="Medium nib">•</button>
             <button type="button" class="tool nib" data-nib="3" data-tip="Thick nib" data-key="]" aria-label="Thick nib">●</button>
           </div>
+          <span class="dock-sep" aria-hidden="true"></span>
+          <div class="tool-group" role="group" aria-label="History">
+            <button type="button" class="tool icon-only" id="btnUndo" data-tip="Undo" data-key="Ctrl+Z" aria-label="Undo"><svg class="rw-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8.5 5 4.5 9l4 4"/><path d="M4.5 9H14a5.5 5.5 0 0 1 0 11h-3"/></svg></button>
+            <button type="button" class="tool icon-only" id="btnRedo" data-tip="Redo" data-key="Ctrl+Shift+Z" aria-label="Redo"><svg class="rw-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15.5 5 4 4-4 4"/><path d="M19.5 9H10a5.5 5.5 0 0 0 0 11h3"/></svg></button>
+            <button type="button" class="tool icon-only" id="btnZoomOut" data-tip="Zoom out" data-key="-" aria-label="Zoom out"><svg class="rw-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="10.75" cy="10.75" r="6.25"/><path d="m15.5 15.5 4.5 4.5M8 10.75h5.5"/></svg></button>
+            <button type="button" class="tool zoom-label" id="btnZoomReset" data-tip="Reset zoom" data-key="0" aria-label="Reset zoom">100%</button>
+            <button type="button" class="tool icon-only" id="btnZoomIn" data-tip="Zoom in" data-key="+" aria-label="Zoom in"><svg class="rw-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="10.75" cy="10.75" r="6.25"/><path d="m15.5 15.5 4.5 4.5M8 10.75h5.5M10.75 8v5.5"/></svg></button>
+            <button type="button" class="tool danger ink-chip" id="btnClear" data-tip="Clear this page">Clear</button>
+          </div>
           </div>
           <div class="bar-row">
           <label class="stab" data-tip="Brush size">
@@ -128,14 +137,6 @@
           </label>
           <div class="tool-group" role="group" aria-label="Paper">
             <button type="button" class="tool ink-chip" id="btnPaper" data-tip="Cycle paper" data-key="G">Paper</button>
-          </div>
-          <div class="tool-group" role="group" aria-label="History">
-            <button type="button" class="tool icon-only" id="btnUndo" data-tip="Undo" data-key="Ctrl+Z" aria-label="Undo"><svg class="rw-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8.5 5 4.5 9l4 4"/><path d="M4.5 9H14a5.5 5.5 0 0 1 0 11h-3"/></svg></button>
-            <button type="button" class="tool icon-only" id="btnRedo" data-tip="Redo" data-key="Ctrl+Shift+Z" aria-label="Redo"><svg class="rw-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15.5 5 4 4-4 4"/><path d="M19.5 9H10a5.5 5.5 0 0 0 0 11h3"/></svg></button>
-            <button type="button" class="tool icon-only" id="btnZoomOut" data-tip="Zoom out" data-key="-" aria-label="Zoom out"><svg class="rw-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="10.75" cy="10.75" r="6.25"/><path d="m15.5 15.5 4.5 4.5M8 10.75h5.5"/></svg></button>
-            <button type="button" class="tool zoom-label" id="btnZoomReset" data-tip="Reset zoom" data-key="0" aria-label="Reset zoom">100%</button>
-            <button type="button" class="tool icon-only" id="btnZoomIn" data-tip="Zoom in" data-key="+" aria-label="Zoom in"><svg class="rw-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="10.75" cy="10.75" r="6.25"/><path d="m15.5 15.5 4.5 4.5M8 10.75h5.5M10.75 8v5.5"/></svg></button>
-            <button type="button" class="tool danger ink-chip" id="btnClear" data-tip="Clear this page">Clear</button>
           </div>
           <span class="status" id="status" role="status" hidden></span>
           </div>
