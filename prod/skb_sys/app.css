@@ -265,3 +265,18 @@ button.ghost:hover { background: var(--rw-btn-hover); }
 
 #keysDlg { max-height: calc(100vh - 40px); overflow: auto; }
 .keys-grid { gap: 3px 18px; }
+
+/* Soft-stroke SVG layer: native feGaussianBlur over the canvas, never catching the pointer. */
+.paper-soft { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 1; overflow: visible; }
+/* Keyboard shortcuts: two columns so the whole sheet and Done fit the default window. */
+#keysDlg { max-width: 640px; width: calc(100% - 32px); max-height: calc(100vh - 32px); overflow: auto; padding: 16px 20px 14px; }
+#keysDlg .keys-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 28px; align-items: start; font-size: 12.5px; }
+#keysDlg .keys-col { display: grid; grid-template-columns: 1fr auto; gap: 2px 14px; align-content: start; }
+#keysDlg .keys-col:first-child { grid-row: span 3; }
+#keysDlg .keys-sec { grid-column: 1 / -1; margin: 7px 0 1px; }
+#keysDlg .dlg-row { margin-top: 12px; }
+/* Keep the brush bar clear of the floating tool dock now that Soft is on the bar. */
+.brush-bar { left: calc(50% + 32px); max-width: calc(100% - 150px); }
+.brush-bar label.stab input { width: 56px; }
+#keysDlg .keys-col > span, #keysDlg .keys-col > kbd { white-space: nowrap; }
+#keysDlg { max-width: 680px; }

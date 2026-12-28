@@ -34,6 +34,34 @@
     return null;
   }
 
+  function blurOf(item) {
+    var lib = freehand();
+    return lib.st.cleanBlur ? lib.st.cleanBlur(item && item.blur) : null;
+  }
+
+  function blurId(b) {
+    return "blur-" + String(b).replace(".", "_");
+  }
+
+  /** Reusable softness filters: <filter id="blur-N"><feGaussianBlur stdDeviation="N"/></filter>. */
+  function blurDefs(items) {
+    var seen = {}, ids = [];
+    items.forEach(function (it) {
+      var b = blurOf(it);
+      if (b == null || seen[b]) return;
+      seen[b] = 1;
+      ids.push(b);
+    });
+    if (!ids.length) return [];
+    ids.sort(function (a, b) { return a - b; });
+    var out = ["  <defs>"];
+    ids.forEach(function (b) {
+      out.push('    <filter id="' + blurId(b) + '" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="' + b + '"/></filter>');
+    });
+    out.push("  </defs>");
+    return out;
+  }
+
   function hasLook(item) {
     return !!(item && (item.brush || item.color || item.opacity != null));
   }
@@ -206,12 +234,16 @@
       groups = [{ items: ((doc && doc.strokes) || []).map(function (x) { return { kind: "stroke", item: x }; })
         .concat(((doc && doc.shapes) || []).map(function (x) { return { kind: "shape", item: x }; })) }];
     }
+    var allItems = [];
+    groups.forEach(function (g) { g.items.forEach(function (x) { allItems.push(x.item); }); });
+    blurDefs(allItems).forEach(function (line) { parts.push(line); });
     var i, s, d, fill, opacity, filter, gi, entry, blend, sg;
     for (gi = 0; gi < groups.length; gi++) {
       for (i = 0; i < groups[gi].items.length; i++) {
         entry = groups[gi].items[i];
         if (entry.kind === "shape") {
           sg = svgForShape(entry.item, theme, style);
+          if (sg && blurOf(entry.item) != null) sg = sg.replace(/ filter="url\(#skb-glow\)"/, "").replace(/^  <(\w+)/, '  <$1 filter="url(#' + blurId(blurOf(entry.item)) + ')"');
           if (sg) parts.push(sg);
           continue;
         }
@@ -235,6 +267,7 @@
           opacity = s.weight === "faint" ? faintAlpha : inkAlpha;
           filter = (glow > 0 && s.weight !== "faint") ? ' filter="url(#skb-glow)"' : "";
         }
+        if (blurOf(s) != null) filter = ' filter="url(#' + blurId(blurOf(s)) + ')"';
         parts.push('  <path fill="' + xmlEscape(fill) + '" fill-opacity="' + opacity + '" stroke="none"' + filter + blend + ' d="' + d + '"/>');
       }
     }
@@ -282,7 +315,7 @@
     ctx.restore();
   }
 
-  function drawDocToCanvas(ctx, doc, theme, style, scale) {
+  function drawDocToCanvas(ctx, doc, theme, style, scale, skipBlur) {
     var lib = freehand();
     style = style === "plain" ? "plain" : "themed";
     theme = theme || {};
@@ -307,11 +340,12 @@
     var i, s, outline, j, glow;
     for (var oi = 0; oi < order.length; oi++) {
       if (order[oi].kind === "shape") {
-        drawShapeOnCanvas(ctx, order[oi].item, theme, style);
+        if (!(skipBlur && blurOf(order[oi].item) != null)) drawShapeOnCanvas(ctx, order[oi].item, theme, style);
         continue;
       }
       s = order[oi].item;
       if (!s || s.tool === "eraser") continue;
+      if (skipBlur && blurOf(s) != null) continue;
       outline = outlineFor(s, true);
       if (!outline.length) continue;
       ctx.beginPath();
@@ -352,6 +386,42 @@
     return bounds;
   }
 
+  /** True when any visible item carries softness. */
+  function docHasBlur(doc) {
+    var lib = freehand();
+    var groups = lib.st.layeredItems ? lib.st.layeredItems(doc) : [{ items: ((doc && doc.strokes) || []).concat((doc && doc.shapes) || []).map(function (x) { return { item: x }; }) }];
+    var hit = false;
+    groups.forEach(function (g) { g.items.forEach(function (x) { if (blurOf(x.item) != null) hit = true; }); });
+    return hit;
+  }
+
+  /**
+   * PNG with the exact SVG softness: when the sketch has soft strokes, rasterize the exported SVG
+   * (native feGaussianBlur) so paint order and blur match the SVG export exactly.
+   * Resolves to a canvas; falls back to the plain canvas render when SVG rasterizing is unavailable.
+   */
+  function canvasForDocAsync(doc, theme, style, scale) {
+    var c = canvasForDoc(doc, theme, style, scale);
+    if (!c || typeof document === "undefined" || typeof Image === "undefined" || !docHasBlur(doc)) return Promise.resolve(c);
+    var svg = svgForDoc(doc, theme, style);
+    var out = document.createElement("canvas");
+    out.width = c.width; out.height = c.height;
+    svg = svg.replace(/width="[^"]*" height="[^"]*"/, 'width="' + out.width + '" height="' + out.height + '"');
+    return new Promise(function (resolve) {
+      var img = new Image();
+      var url = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml" }));
+      img.onload = function () {
+        var ox = out.getContext("2d");
+        if (style === "plain") { ox.fillStyle = "#ffffff"; ox.fillRect(0, 0, out.width, out.height); }
+        ox.drawImage(img, 0, 0, out.width, out.height);
+        URL.revokeObjectURL(url);
+        resolve(out);
+      };
+      img.onerror = function () { URL.revokeObjectURL(url); resolve(c); };
+      img.src = url;
+    });
+  }
+
   function canvasForDoc(doc, theme, style, scale) {
     if (typeof document === "undefined") return null;
     scale = scale === 4 ? 4 : scale === 2 ? 2 : 1;
@@ -373,6 +443,8 @@
     drawDocToCanvas: drawDocToCanvas,
     drawShapeOnCanvas: drawShapeOnCanvas,
     canvasForDoc: canvasForDoc,
+    canvasForDocAsync: canvasForDocAsync,
+    docHasBlur: docHasBlur,
     paperPattern: paperPattern
   };
 

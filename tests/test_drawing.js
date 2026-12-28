@@ -68,4 +68,27 @@ d2.layers = [{ id: "base", name: "Ink", visible: true }, { id: "ly-2", name: "La
 h.push(d2);
 assert.ok(h.canUndo(), "adding a layer is undoable");
 
+
+// Airbrush + softness: blur is stored only when > 0, survives load, clone and eraser splits.
+const crisp = st.loadDoc({ id: "skb-c", strokes: [{ id: "st-c", tool: "pen", nib: 2, points: [[0, 0, 0.5], [9, 9, 0.5]], blur: 0 }] });
+assert.ok(!("blur" in crisp.strokes[0]), "blur 0 is never written");
+assert.ok(!oldSvg.includes('id="blur-'), "old sketches export without softness filters");
+const soft = st.loadDoc({ id: "skb-s", strokes: [
+  { id: "st-s", tool: "pen", nib: 2, points: [[0, 0, 0.5], [50, 0, 0.5], [100, 0, 0.5]], brush: "airbrush", color: "#8a6bd1", blur: 5 },
+  { id: "st-t", tool: "pen", nib: 2, points: [[0, 40, 0.5], [100, 40, 0.5]], blur: 40 }
+] });
+assert.equal(soft.strokes[0].brush, "airbrush");
+assert.equal(soft.strokes[0].blur, 5);
+assert.equal(soft.strokes[1].blur, 16, "blur clamps to 16");
+assert.equal(st.cloneDoc(soft).strokes[0].blur, 5, "undo clone keeps blur");
+st.applyEraser(soft.strokes, { tool: "eraser", nib: 3, points: [[50, 0, 0.5]] }, true)
+  .forEach((pc) => { if (pc.brush === "airbrush") assert.equal(pc.blur, 5); });
+const softSvg = ex.svgForDoc(soft, theme, "themed");
+assert.ok(softSvg.includes('<filter id="blur-5" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="5"/></filter>'), "SVG export has reusable blur filter");
+assert.ok(softSvg.includes('filter="url(#blur-5)"'), "airbrush stroke uses its blur filter");
+assert.ok(ex.svgForDoc(soft, theme, "plain").includes("<feGaussianBlur"), "plain SVG export keeps blur");
+assert.equal(st.cleanBrush("airbrush"), "airbrush");
+assert.equal(ex.docHasBlur(soft), true);
+assert.equal(ex.docHasBlur(old), false);
+
 console.log("drawing model ok");

@@ -11,7 +11,7 @@
   var NIBS = { 1: 2.2, 2: 4.5, 3: 9 };
   /* Drawing-app brushes. "pen" is the original pressure pen and is never written to the file,
      so older sketches keep exactly the same shape. */
-  var BRUSHES = { pen: 1, pencil: 1, marker: 1, highlighter: 1 };
+  var BRUSHES = { pen: 1, pencil: 1, marker: 1, highlighter: 1, airbrush: 1 };
   var BASE_LAYER = "base";
   var MAX_HISTORY = 80;
 
@@ -79,6 +79,14 @@
     return Math.round(Math.max(0.5, Math.min(80, w)) * 100) / 100;
   }
 
+  /** Optional softness, 0-16 (SVG feGaussianBlur stdDeviation). Stored only when > 0. */
+  function cleanBlur(b) {
+    if (b == null || b === "") return null;
+    b = +b;
+    if (!isFinite(b) || b <= 0) return null;
+    return Math.round(Math.min(16, b) * 10) / 10;
+  }
+
   function cleanLayerId(l) {
     if (typeof l !== "string") return "";
     l = l.trim();
@@ -99,6 +107,8 @@
     if (w != null) out.width = w;
     var l = cleanLayerId(raw.layer);
     if (l) out.layer = l;
+    var bl = cleanBlur(raw.blur);
+    if (bl != null) out.blur = bl;
     return out;
   }
 
@@ -159,7 +169,8 @@
     pen: { size: 1, thinning: 0.55, smoothing: 0.45, alpha: 1, cap: true },
     pencil: { size: 0.62, thinning: 0.72, smoothing: 0.5, alpha: 0.86, cap: true },
     marker: { size: 1.7, thinning: 0.12, smoothing: 0.55, alpha: 0.92, cap: true },
-    highlighter: { size: 3.4, thinning: 0, smoothing: 0.6, alpha: 0.38, cap: false }
+    highlighter: { size: 3.4, thinning: 0, smoothing: 0.6, alpha: 0.38, cap: false },
+    airbrush: { size: 2.2, thinning: 0.2, smoothing: 0.6, alpha: 0.7, cap: true }
   };
 
   function brushLook(brush) {
@@ -358,6 +369,10 @@
       if (shLib && shLib.shapeBounds) acc = shLib.shapeBounds(shapes[i], acc);
       minX = acc.minX; minY = acc.minY; maxX = acc.maxX; maxY = acc.maxY;
     }
+    // Soft (blurred) strokes feather past their points; keep the feather inside the export.
+    var maxBlur = 0;
+    strokes.concat(shapes).forEach(function (it) { var b = cleanBlur(it && it.blur); if (b && b > maxBlur) maxBlur = b; });
+    if (maxBlur > 0) pad = pad + Math.ceil(maxBlur * 3);
     if (!isFinite(minX)) return { x: 0, y: 0, w: 1, h: 1, empty: true, pad: pad };
     return {
       x: minX - pad,
@@ -462,7 +477,7 @@
         nib: stroke.nib,
         points: keep[k].slice()
       };
-      ["brush", "color", "opacity", "width", "layer"].forEach(function (key) {
+      ["brush", "color", "opacity", "width", "layer", "blur"].forEach(function (key) {
         if (stroke[key] != null) piece[key] = stroke[key];
       });
       out.push(piece);
@@ -528,6 +543,7 @@
     cleanOpacity: cleanOpacity,
     cleanWidth: cleanWidth,
     cleanLayerId: cleanLayerId,
+    cleanBlur: cleanBlur,
     carryLook: carryLook,
     strokeSize: strokeSize,
     cleanLayers: cleanLayers,

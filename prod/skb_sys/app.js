@@ -30,7 +30,8 @@
     color: "",
     opacity: 1,
     size: null,
-    layer: "base"
+    layer: "base",
+    blur: 0
   };
   var draft = null;
   var drag = null;
@@ -244,6 +245,104 @@
     };
   }
 
+  /* Soft strokes are painted by a real SVG layer (#paperSoft) using native <feGaussianBlur>
+     filters, so the live canvas shows exactly the softness the SVG export keeps. When any
+     visible item is soft, the SVG layer draws every stroke and shape (in paint order) and the
+     canvas draws only the paper, eraser cursor and selection handles. */
+  var SVGNS = "http://www.w3.org/2000/svg";
+  function softBlur(item) {
+    return item && st.cleanBlur ? st.cleanBlur(item.blur) : null;
+  }
+  function softSvgEl(name, attrs) {
+    var el = document.createElementNS(SVGNS, name);
+    Object.keys(attrs || {}).forEach(function (k) { el.setAttribute(k, attrs[k]); });
+    return el;
+  }
+  function softStrokePath(stroke, isLast) {
+    var base = Object.assign(strokeOpts(isLast), {
+      size: st.nibSize(stroke.nib || state.nib),
+      simulatePressure: !strokeHasRealPressure(stroke)
+    });
+    if ((stroke.brush && stroke.brush !== "pen") || stroke.width != null) base = st.brushOptions(stroke, base);
+    var outline = fh.getStroke(stroke.points || [], base);
+    return outline.length ? fh.getSvgPathFromStroke(outline) : "";
+  }
+  function strokeMarkup(stroke, isLast) {
+    var d = softStrokePath(stroke, isLast);
+    if (!d) return "";
+    var look = st.lookOf(stroke, theme, "themed");
+    var fill = look.fill === "currentColor" ? (theme.ink || "#000") : look.fill;
+    var glow = (theme.glow > 0 && stroke.weight !== "faint" && !look.multiply && softBlur(stroke) == null) ? ' filter="url(#skb-live-glow)"' : "";
+    var blend = look.multiply ? ' style="mix-blend-mode:multiply"' : "";
+    return '<path fill="' + fill + '" fill-opacity="' + look.alpha + '" stroke="none"' + glow + blend + ' d="' + d + '"/>';
+  }
+  function shapeMarkup(shape) {
+    var svg = ex.svgForDoc({ strokes: [], shapes: [shape] }, theme, "themed");
+    return svg.split("\n").filter(function (l) {
+      return /^  </.test(l) && !/^  <rect /.test(l) && !/^  <(\/?)(defs|filter|feGaussianBlur)/.test(l);
+    }).join("");
+  }
+  function softScene() {
+    var items = [];
+    st.layeredItems(state.doc).forEach(function (g) { g.items.forEach(function (x) { items.push(x); }); });
+    if (draft) {
+      var d = shapeFromDraft(draft);
+      if (d) items.push({ kind: "shape", item: d });
+    }
+    if (live && live.points.length && live.tool !== "eraser") items.push({ kind: "stroke", item: live, live: true });
+    return items;
+  }
+  function sceneHasSoft(items) {
+    return items.some(function (x) { return softBlur(x.item) != null; });
+  }
+  function paintSoftLayer(items, active) {
+    var svg = $("paperSoft");
+    if (!svg || !ex) return;
+    var sz = cssSize();
+    svg.setAttribute("width", sz.w);
+    svg.setAttribute("height", sz.h);
+    svg.setAttribute("viewBox", "0 0 " + sz.w + " " + sz.h);
+    while (svg.firstChild) svg.removeChild(svg.firstChild);
+    if (!active) return;
+    var blurs = {};
+    items.forEach(function (x) { var b = softBlur(x.item); if (b != null) blurs[b] = 1; });
+    var defs = softSvgEl("defs");
+    Object.keys(blurs).forEach(function (b) {
+      var f = softSvgEl("filter", { id: "blur-" + String(b).replace(".", "_"), x: "-40%", y: "-40%", width: "180%", height: "180%" });
+      f.appendChild(softSvgEl("feGaussianBlur", { stdDeviation: b }));
+      defs.appendChild(f);
+    });
+    if (theme.glow > 0) {
+      var gf = softSvgEl("filter", { id: "skb-live-glow", x: "-20%", y: "-20%", width: "140%", height: "140%" });
+      gf.appendChild(softSvgEl("feGaussianBlur", { stdDeviation: theme.glow / 3, result: "b" }));
+      var merge = softSvgEl("feMerge");
+      merge.appendChild(softSvgEl("feMergeNode", { in: "b" }));
+      merge.appendChild(softSvgEl("feMergeNode", { in: "SourceGraphic" }));
+      gf.appendChild(merge);
+      defs.appendChild(gf);
+    }
+    svg.appendChild(defs);
+    var root = softSvgEl("g", { transform: "translate(" + view.x + " " + view.y + ") scale(" + view.scale + ")" });
+    svg.appendChild(root);
+    var holder = document.createElementNS(SVGNS, "svg");
+    items.forEach(function (x) {
+      var it = x.item;
+      if (x.kind === "shape" && drag && drag.current && drag.current.id === it.id) it = drag.current;
+      var m = x.kind === "shape" ? shapeMarkup(it) : (it.tool === "eraser" ? "" : strokeMarkup(it, x.live ? !!it.ended : true));
+      if (!m) return;
+      var b = softBlur(it);
+      holder.innerHTML = m;
+      Array.prototype.slice.call(holder.childNodes).forEach(function (node) {
+        if (node.nodeType !== 1) return;
+        if (b != null) {
+          node.removeAttribute("filter");
+          node.setAttribute("filter", "url(#blur-" + String(b).replace(".", "_") + ")");
+        }
+        root.appendChild(node);
+      });
+    });
+  }
+
   function paint() {
     var dpr = window.devicePixelRatio || 1;
     var w = canvas.width, h = canvas.height;
@@ -265,32 +364,36 @@
     ctx.fillRect(left - 40, top - 40, ww + 80, hh + 80);
     drawPaper(left, top, ww, hh);
 
+    var softItems = softScene();
+    var softActive = sceneHasSoft(softItems);
     var groups = st.layeredItems(state.doc);
     var gi, ii, entry, s, g, drawn;
+    if (softActive) groups = [];
     for (gi = 0; gi < groups.length; gi++) {
       for (ii = 0; ii < groups[gi].items.length; ii++) {
         entry = groups[gi].items[ii];
         if (entry.kind === "stroke") {
           s = entry.item;
-          drawStroke(s, true, s.weight);
+          if (!softBlur(s)) drawStroke(s, true, s.weight);
         } else {
           g = entry.item;
           if (drag && drag.current && drag.current.id === g.id) g = drag.current;
-          if (ex && ex.drawShapeOnCanvas) ex.drawShapeOnCanvas(ctx, g, theme, "themed");
+          if (!softBlur(g) && ex && ex.drawShapeOnCanvas) ex.drawShapeOnCanvas(ctx, g, theme, "themed");
         }
       }
     }
-    if (draft) {
+    if (draft && !softActive) {
       drawn = shapeFromDraft(draft);
       if (drawn && ex && ex.drawShapeOnCanvas) ex.drawShapeOnCanvas(ctx, drawn, theme, "themed");
     }
     if (live && live.points.length) {
       if (live.tool === "eraser") drawEraserCursor(live);
-      else drawStroke(live, live.ended, live.weight);
+      else if (!softActive) drawStroke(live, live.ended, live.weight);
     }
     var sel = (drag && drag.current) || selectedShape() || (draft && shapeFromDraft(draft));
     if (sel) drawHandles(sel);
     ctx.restore();
+    paintSoftLayer(softItems, softActive);
   }
 
   function drawPaper(left, top, ww, hh) {
@@ -532,9 +635,12 @@
   // ROSEIMG1 20261125: the page title lives in its own shrinking span inside the mark, so a long name ends in an
   // ellipsis (full name in the tooltip) and never runs under the window buttons; the SKETCHBOOK stamp stays.
   function showCapTitle() {
-    var t = (state.doc && state.doc.title) || "SKETCHBOOK";
+    // Rosewood title bar rule: official app name first, then the open sketch.
+    var name = (state.doc && state.doc.title) || "";
+    var t = (!name || name === "Untitled") ? "roseIMG" : "roseIMG · " + name;
     $("capTitle").textContent = t;
     $("capMark").title = t;
+    if (typeof document !== "undefined") document.title = t;
   }
 
   // New (the button) asks for a name first; blank means Untitled. Pages the app makes by itself
@@ -958,7 +1064,7 @@
 
   function onPointerDown(e) {
     // The tool dock and brush bar float inside the paper; their clicks are not strokes.
-    if (e.target && e.target.closest && e.target.closest("#toolbar, #brushBar, .rw-menu")) return;
+    if (e.target && e.target.closest && e.target.closest("#toolbar, #brushBar, .rw-menu, #paperSoft")) return;
     if (e.button === 1 || (spaceDown && e.button === 0)) {
       panning = true;
       panLast = { x: e.clientX, y: e.clientY };
@@ -1187,7 +1293,7 @@
       nib: live.nib,
       points: live.points
     };
-    ["brush", "color", "opacity", "width", "layer"].forEach(function (k) {
+    ["brush", "color", "opacity", "width", "layer", "blur"].forEach(function (k) {
       if (live[k] != null) done[k] = live[k];
     });
     commitStroke(done);
@@ -1283,8 +1389,8 @@
     scheduleSave();
   }
 
-  var TOOLS = { pen: 1, pencil: 1, marker: 1, highlighter: 1, eraser: 1, line: 1, box: 1, ellipse: 1, fill: 1, dropper: 1, select: 1 };
-  var BRUSH_TOOLS = { pen: 1, pencil: 1, marker: 1, highlighter: 1 };
+  var TOOLS = { pen: 1, pencil: 1, marker: 1, highlighter: 1, airbrush: 1, eraser: 1, line: 1, box: 1, ellipse: 1, fill: 1, dropper: 1, select: 1 };
+  var BRUSH_TOOLS = { pen: 1, pencil: 1, marker: 1, highlighter: 1, airbrush: 1 };
 
   /** Put the current brush, color, opacity, size and layer on a new stroke or shape (only non-default fields). */
   function stampLook(item, isStroke) {
@@ -1294,10 +1400,12 @@
     if (op != null && op < 1) item.opacity = Math.round(op * 100) / 100;
     if (state.size != null && Math.abs(state.size - st.nibSize(state.nib)) > 0.01) item.width = state.size;
     if (state.layer && state.layer !== "base") item.layer = state.layer;
+    if (state.blur > 0) item.blur = Math.round(state.blur * 10) / 10;
   }
 
   function setTool(tool) {
     if (!TOOLS[tool]) tool = "pen";
+    var wasBrush = state.brush;
     state.tool = tool;
     if (state.tool !== "eraser") state.toolBeforeEraser = state.tool;
     Object.keys(TOOLS).forEach(function (t) {
@@ -1307,6 +1415,11 @@
       /* keep the current selection so handles stay available after placing */
     }
     if (BRUSH_TOOLS[tool]) state.brush = tool;
+    // Airbrush starts soft (5); leaving it for a crisp brush returns Soft to 0.
+    if (BRUSH_TOOLS[tool] && tool !== wasBrush) {
+      if (tool === "airbrush" && !(state.blur > 0)) state.blur = 5;
+      else if (wasBrush === "airbrush" && tool !== "airbrush") state.blur = 0;
+    }
     if (tool === "pen" || tool === "eraser" || tool === "fill") {
       /* leave selection; fill clicks a region, pen starts a new stroke on down */
     }
@@ -1328,7 +1441,7 @@
   }
 
   function syncToolButtons() {
-    ["pencil", "marker", "highlighter", "dropper"].forEach(function (t) {
+    ["pencil", "marker", "highlighter", "airbrush", "dropper"].forEach(function (t) {
       var b = $("btn" + t.charAt(0).toUpperCase() + t.slice(1));
       if (b) b.classList.toggle("on", state.tool === t);
     });
@@ -1356,6 +1469,13 @@
   $("btnPencil").addEventListener("click", function () { setTool("pencil"); });
   $("btnMarker").addEventListener("click", function () { setTool("marker"); });
   $("btnHighlighter").addEventListener("click", function () { setTool("highlighter"); });
+  $("btnAirbrush").addEventListener("click", function () { setTool("airbrush"); });
+  $("brushBlur").addEventListener("input", function () {
+    var v = +$("brushBlur").value;
+    state.blur = isFinite(v) ? Math.max(0, Math.min(16, v)) : 0;
+    syncBrushBar();
+    paint();
+  });
   $("btnDropper").addEventListener("click", function () { setTool("dropper"); });
   $("brushSize").addEventListener("input", function () { setSize(+$("brushSize").value); });
   $("brushOpacity").addEventListener("input", function () {
@@ -1433,6 +1553,7 @@
     if (key === "n" || key === "N") setTool("pencil");
     else if (key === "m" || key === "M") setTool("marker");
     else if (key === "h" || key === "H") setTool("highlighter");
+    else if ((key === "a" || key === "A") && !e.ctrlKey && !e.metaKey) setTool("airbrush");
     else if (key === "i" || key === "I") setTool("dropper");
     else if (key === "+" || key === "=") zoomStep(1.2);
     else if (key === "-" || key === "_") zoomStep(1 / 1.2);
@@ -1494,7 +1615,7 @@
     if (opts.format === "svg") {
       payload.svg = ex.svgForDoc(state.doc, theme, opts.style);
     } else {
-      var c = ex.canvasForDoc(state.doc, theme, opts.style, opts.scale);
+      return pngCanvasFor(opts).then(function (c) {
       if (!c) return Promise.reject(new Error("no canvas"));
       return new Promise(function (resolve, reject) {
         c.toBlob(function (blob) {
@@ -1504,6 +1625,7 @@
             return postExport(payload, download, opts, blob);
           }).then(resolve, reject);
         }, "image/png");
+      });
       });
     }
     return postExport(payload, download, opts, null);
@@ -1543,8 +1665,16 @@
     });
   }
 
+  function pngCanvasFor(opts) {
+    if (ex.canvasForDocAsync) return ex.canvasForDocAsync(state.doc, theme, opts.style, opts.scale);
+    return Promise.resolve(ex.canvasForDoc(state.doc, theme, opts.style, opts.scale));
+  }
+
   function copyPng(opts) {
-    var c = ex.canvasForDoc(state.doc, theme, opts.style, opts.scale);
+    pngCanvasFor(opts).then(function (c) { copyPngCanvas(c); });
+  }
+
+  function copyPngCanvas(c) {
     if (!c || !navigator.clipboard || !window.ClipboardItem) {
       setStatus("Clipboard is not available");
       return;
@@ -1708,6 +1838,9 @@
     if (bs && document.activeElement !== bs) bs.value = String(size);
     if ($("brushSizeOut")) $("brushSizeOut").textContent = String(Math.round(size * 10) / 10);
     var op = Math.round((state.opacity == null ? 1 : state.opacity) * 100);
+    var bb = $("brushBlur");
+    if (bb) bb.value = String(state.blur || 0);
+    if ($("brushBlurOut")) $("brushBlurOut").textContent = String(Math.round((state.blur || 0) * 10) / 10);
     if ($("brushOpacity")) $("brushOpacity").value = String(op);
     if ($("brushOpacityOut")) $("brushOpacityOut").textContent = op + "%";
     var themeOn = !state.color && !state.faint && !state.accent;
@@ -1994,7 +2127,7 @@
     if (menuOwner) menuOwner.setAttribute("aria-expanded", "false");
     menuOwner = null;
   }
-  function openMenu(items, x, y, owner) {
+  function openMenu(items, x, y, owner, kind) {
     if (owner && menuOwner === owner && !menuEl.hidden) { closeMenu(); return; }
     closeMenu();
     menuEl.textContent = "";
@@ -2035,8 +2168,24 @@
     while (menuEl.lastElementChild && menuEl.lastElementChild.classList.contains("rw-menu-sep")) menuEl.lastElementChild.remove();
     menuEl.hidden = false;
     var r = menuEl.getBoundingClientRect();
-    menuEl.style.left = Math.max(6, Math.min(x, window.innerWidth - r.width - 6)) + "px";
-    menuEl.style.top = Math.max(6, Math.min(y, window.innerHeight - r.height - 6)) + "px";
+    var left = Math.max(6, Math.min(x, window.innerWidth - r.width - 6));
+    var top = Math.max(6, Math.min(y, window.innerHeight - r.height - 6));
+    if (kind === "layer") {
+      // Layers sit low in the rail: open upward and rightward into the clear canvas,
+      // never over the floating brush bar or the "+ New sketch" button.
+      var shelf = $("shelf").getBoundingClientRect();
+      left = Math.max(6, Math.min(shelf.right + 6, window.innerWidth - r.width - 6));
+      top = y - r.height;
+      var block = [];
+      ["brushBar", "btnNew"].forEach(function (id) { var el = $(id); if (el && el.offsetParent !== null) block.push(el.getBoundingClientRect()); });
+      function hits(tp) { return block.some(function (b) { return left < b.right + 4 && left + r.width > b.left - 4 && tp < b.bottom + 4 && tp + r.height > b.top - 4; }); }
+      if (top < 6 || hits(top)) top = y + 4;
+      var guard = 0;
+      while (hits(top) && top > 6 && guard++ < 200) top -= 4;
+      top = Math.max(6, Math.min(top, window.innerHeight - r.height - 6));
+    }
+    menuEl.style.left = left + "px";
+    menuEl.style.top = top + "px";
     menuOwner = owner || null;
     if (owner) owner.setAttribute("aria-expanded", "true");
     var first = menuEl.querySelector("button");
@@ -2103,7 +2252,7 @@
         idx > 0 ? { label: "Merge down", icon: "layers", run: function () { mergeLayerDown(lid); } } : null,
         ls.length > 1 ? { sep: true } : null,
         ls.length > 1 ? { label: "Delete layer", icon: "trash", danger: true, run: function () { deleteLayer(lid); } } : null
-      ], e.clientX, e.clientY);
+      ], e.clientX, e.clientY, null, "layer");
       return;
     }
     if (t.closest && (t.closest("#paperWrap"))) {
@@ -2135,9 +2284,9 @@
 
   /* ---------- shortcut sheet ---------- */
   var KEYS = [
-    ["Drawing", [["Pencil", "N"], ["Pen", "P"], ["Marker", "M"], ["Highlighter", "H"], ["Eraser", "E"], ["Eyedropper", "I"]]],
+    ["Drawing", [["Pencil", "N"], ["Pen", "P"], ["Marker", "M"], ["Highlighter", "H"], ["Airbrush", "A"], ["Eraser", "E"], ["Eyedropper", "I"]]],
     ["Shapes", [["Line (Shift snaps 15°)", "L"], ["Box (Shift for a square)", "B"], ["Circle", "C or O"], ["Fill", "F"], ["Select and edit", "V"], ["Deselect", "Esc or Enter"], ["Delete selected shape", "Delete"]]],
-    ["Brush", [["Thinner / thicker nib", "[ / ]"], ["Smooth strokes", "Smooth slider"]]],
+    ["Brush", [["Thinner / thicker nib", "[ / ]"], ["Softness (blur)", "Soft slider"], ["Smooth strokes", "Smooth slider"]]],
     ["View", [["Pan", "Space-drag or middle-drag"], ["Zoom", "Wheel or pinch"], ["Zoom in / out", "+ / -"], ["Reset zoom", "0"], ["Cycle paper", "G"], ["Show or hide sketches", "Ctrl+\\"]]],
     ["History and files", [["Undo", "Ctrl+Z or Z"], ["Redo", "Ctrl+Shift+Z, Ctrl+Y or Shift+Z"], ["Save now", "Ctrl+S"], ["Rename sketch", "F2"], ["Keyboard shortcuts", "?"]]]
   ];
@@ -2146,18 +2295,21 @@
     if (dlg.open) { dlg.close(); return; }
     var g = $("keysGrid");
     g.textContent = "";
-    KEYS.forEach(function (sec) {
+    KEYS.forEach(function (sec, si) {
+      var col = document.createElement("div");
+      col.className = "keys-col";
+      g.appendChild(col);
       var h = document.createElement("div");
       h.className = "keys-sec";
       h.textContent = sec[0];
-      g.appendChild(h);
+      col.appendChild(h);
       sec[1].forEach(function (row) {
         var a = document.createElement("span");
         a.textContent = row[0];
         var k = document.createElement("kbd");
         k.textContent = row[1];
-        g.appendChild(a);
-        g.appendChild(k);
+        col.appendChild(a);
+        col.appendChild(k);
       });
     });
     dlg.showModal();

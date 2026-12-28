@@ -36,7 +36,7 @@ assert 'spellcheck="true"' in html and 'spellcheck="false"' not in html
 assert re.search(r"\.rw-menu button[^{]*\{[^}]*height: 27px", css)
 assert "border-radius: 10px" in css
 # Tool dock clicks are not strokes.
-assert 'closest("#toolbar, #brushBar, .rw-menu")' in app
+assert 'closest("#toolbar, #brushBar, .rw-menu' in app
 # Existing shortcuts preserved.
 for key in ['"p"', '"e"', '"l"', '"b"', '"c"', '"f"', '"v"', '"["', '"]"', '"g"']:
     assert f"key === {key}" in app, key
@@ -61,3 +61,16 @@ assert loaded["strokes"][0]["brush"] == "pencil" and loaded["layers"][1]["id"] =
 dup = server.duplicate_sketch(sid)
 assert server.load_sketch(dup["id"])["layers"][1]["name"] == "Color"
 print("luxury chrome + layer persistence ok")
+
+# Airbrush, softness slider, SVG soft layer, shortcut sheet columns, layer menu placement, title rule.
+html = (ROOT / "prod" / "skb_sys" / "index.html").read_text()
+app = (ROOT / "prod" / "skb_sys" / "app.js").read_text()
+css = (ROOT / "prod" / "skb_sys" / "app.css").read_text()
+assert 'id="btnAirbrush"' in html and 'id="paperSoft"' in html
+assert 'id="brushBlur" min="0" max="16"' in html
+assert 'setTool("airbrush")' in app and 'feGaussianBlur' in app
+assert 'state.blur = 5' in app
+assert 'kind === "layer"' in app
+assert 'grid-template-columns: 1fr 1fr' in css and '.paper-soft' in css
+assert "roseIMG · " in app
+print("airbrush + layout polish ok")

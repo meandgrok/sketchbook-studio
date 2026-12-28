@@ -90,8 +90,11 @@ vm.runInNewContext(["showCapTitle", "askNewSketch", "newSketch", "promptRename"]
 
   sb.state.doc = { title: "A very long page name" };
   sb.showCapTitle();
-  assert.equal(els.capTitle.textContent, "A very long page name");
-  assert.equal(els.capMark.title, "A very long page name", "full title in the tooltip");
+  assert.equal(els.capTitle.textContent, "roseIMG · A very long page name", "title bar keeps roseIMG first");
+  assert.equal(els.capMark.title, "roseIMG · A very long page name", "full title in the tooltip");
+  sb.state.doc = { title: "Untitled" };
+  sb.showCapTitle();
+  assert.equal(els.capTitle.textContent, "roseIMG", "untitled shows just roseIMG");
 
   assert.ok(/id="capMark"[^>]*data-shell-stamp="SKETCHBOOK"><span class="dex-shell-title" id="capTitle">/.test(html), "title span sits inside the stamped mark");
   assert.ok(!/id="nameInput"[^>]*required/.test(html), "a blank name is allowed");
