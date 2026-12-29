@@ -16,7 +16,11 @@ Phosphor ink on a dark terminal page, detective's ink on sepia paper, black
 on cream in a light theme — the strokes themselves stay colorless, so the
 same sketch repaints when the environment changes.
 
-![SKETCHBOOK with a hand-drawn "Sunny hills" sketch: sun, birds, a flower, hills, and waves](screenshot.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/roseimg-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/roseimg-light.png">
+  <img alt="roseIMG showing a drawing of a cottage and pine trees beneath the sun, with purple, teal, and green rolling hills." src="docs/screenshots/roseimg-light.png" width="100%">
+</picture>
 
 Port: **43251** (loopback only, `127.0.0.1`). Never the LAN.
 
