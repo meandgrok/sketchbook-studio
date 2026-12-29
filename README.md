@@ -1,4 +1,8 @@
-![SKETCHBOOK](header.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/banner/roseimg-banner-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="docs/banner/roseimg-banner-light.png">
+  <img alt="roseIMG: A pocket sketchbook with one good pen and lovely paper." src="docs/banner/roseimg-banner-light.png" width="100%">
+</picture>
 
 # SKETCHBOOK · cc.skb
 
