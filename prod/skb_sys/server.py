@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import os
 import re
@@ -40,7 +41,8 @@ ID_RE = re.compile(r"^skb-[a-z0-9]{6,32}$")
 SAFE_FILE_RE = re.compile(r"^[A-Za-z0-9._@\- ]{1,120}$")
 PAPERS = {"plain", "dots", "grid", "lines"}
 
-_lock = threading.Lock()
+_lock = threading.RLock()
+_client_writes: dict[tuple[str, str], int] = {}
 
 
 def _atomic_write(path: Path, data: bytes) -> None:
@@ -222,14 +224,111 @@ def save_sketch(sid: str, incoming: dict[str, Any]) -> dict[str, Any] | None:
         return doc
 
 
-def rename_sketch(sid: str, title: str) -> dict[str, Any] | None:
-    doc = load_sketch(sid)
-    if not doc:
-        return None
-    doc["title"] = clean_title(title)
-    doc["modified"] = now_iso()
+class SaveConflict(Exception):
+    pass
+
+
+def save_token(sid: str) -> str:
     with _lock:
+        try:
+            return (sketch_dir(sid) / ".save-token").read_text(encoding="utf-8").strip()
+        except OSError:
+            try:
+                return hashlib.sha256(sketch_path(sid).read_bytes()).hexdigest()[:24]
+            except OSError:
+                return ""
+
+
+def _record_token(sid: str, token: str) -> None:
+    _atomic_write(sketch_dir(sid) / ".save-token", token.encode("utf-8"))
+
+
+def _close_previous(sid: str, previous: Any) -> None:
+    if isinstance(previous, dict) and isinstance(previous.get("client"), str) and type(previous.get("seq")) is int:
+        key = (sid, previous["client"])
+        _client_writes[key] = max(_client_writes.get(key, 0), previous["seq"])
+
+
+def write_sketch(sid: str, incoming: dict[str, Any]) -> dict[str, Any] | None:
+    """Apply full saves, small unload changes and browser recovery copies in order."""
+    with _lock:
+        if not ID_RE.fullmatch(sid):
+            return None
+        existing = load_sketch(sid)
+        if not existing:
+            return None
+        body = dict(incoming)
+        meta = body.pop("_skbWrite", None)
+        previous = body.pop("_skbPrevious", None)
+        recovery = body.pop("_skbRecovery", None)
+        delta = body.pop("_skbDelta", None)
+
+        key = None
+        seq = 0
+        token = ""
+        if meta is not None:
+            if (not isinstance(meta, dict) or not isinstance(meta.get("client"), str)
+                    or type(meta.get("seq")) is not int or not isinstance(meta.get("token"), str)
+                    or not meta["token"] or len(meta["token"]) > 100):
+                raise SaveConflict("invalid save")
+            key = (sid, meta["client"])
+            seq = meta["seq"]
+            token = meta["token"]
+            if seq <= _client_writes.get(key, 0):
+                return existing
+
+        current = save_token(sid)
+        if isinstance(recovery, dict):
+            if current == recovery.get("token"):
+                _close_previous(sid, previous)
+                return existing
+            allowed = recovery.get("allowed")
+            if not isinstance(allowed, list) or current not in allowed:
+                raise SaveConflict("drawing changed")
+
+        if delta is not None:
+            if not isinstance(delta, list):
+                raise SaveConflict("invalid drawing change")
+            chosen = next((c for c in delta if isinstance(c, dict) and c.get("base") == current), None)
+            if chosen is None:
+                raise SaveConflict("drawing changed")
+            fields = chosen.get("set") or {}
+            arrays = chosen.get("arrays") or {}
+            if not isinstance(fields, dict) or not isinstance(arrays, dict):
+                raise SaveConflict("invalid drawing change")
+            body = dict(existing)
+            for name, value in fields.items():
+                if name not in ("id", "created", "modified", "strokes", "shapes"):
+                    body[name] = value
+            for name, change in arrays.items():
+                if name not in ("strokes", "shapes", "layers") or not isinstance(change, dict):
+                    raise SaveConflict("invalid drawing change")
+                old = body.get(name)
+                start, count, items = change.get("start"), change.get("count"), change.get("items")
+                if (not isinstance(old, list) or type(start) is not int or type(count) is not int
+                        or not isinstance(items, list) or start < 0 or count < 0
+                        or start + count > len(old) or change.get("length") != len(old)):
+                    raise SaveConflict("drawing changed")
+                body[name] = old[:start] + items + old[start + count:]
+
+        saved = save_sketch(sid, body)
+        if saved is not None:
+            _record_token(sid, token or secrets.token_hex(12))
+            if key is not None:
+                _client_writes[key] = seq
+            _close_previous(sid, previous)
+        return saved
+
+
+def rename_sketch(sid: str, title: str) -> dict[str, Any] | None:
+    with _lock:
+        doc = load_sketch(sid)
+        if not doc:
+            return None
+        doc["title"] = clean_title(title)
+        doc["modified"] = now_iso()
         _atomic_json(sketch_path(sid), doc)
+        _record_token(sid, secrets.token_hex(12))
     return doc
 
 
@@ -408,11 +507,13 @@ class Handler(BaseHTTPRequestHandler):
 
         m = re.match(r"^/api/sketches/(skb-[a-z0-9]{6,32})$", path)
         if m:
-            doc = load_sketch(m.group(1))
+            with _lock:
+                doc = load_sketch(m.group(1))
+                token = save_token(m.group(1)) if doc else ""
             if not doc:
                 self._json(404, {"ok": False, "error": "not found"})
                 return
-            self._json(200, {"ok": True, "sketch": doc})
+            self._json(200, {"ok": True, "sketch": doc, "saveToken": token})
             return
 
         m = re.match(r"^/api/sketches/(skb-[a-z0-9]{6,32})/exports$", path)
@@ -512,25 +613,34 @@ class Handler(BaseHTTPRequestHandler):
             doc = create_sketch(title=clean_title(body.get("title")),
                                 paper=clean_paper(body.get("paper")),
                                 strokes=body.get("strokes") if isinstance(body.get("strokes"), list) else None)
-            self._json(200, {"ok": True, "sketch": doc})
+            self._json(200, {"ok": True, "sketch": doc, "saveToken": save_token(doc["id"])})
             return
 
         m = re.match(r"^/api/sketches/(skb-[a-z0-9]{6,32})$", path)
         if m and method in ("PUT", "POST"):
-            doc = save_sketch(m.group(1), body)
+            sid = m.group(1)
+            try:
+                with _lock:
+                    doc = write_sketch(sid, body)
+                    token = save_token(sid) if doc else ""
+            except SaveConflict:
+                self._json(409, {"ok": False, "error": "Could not save this drawing because it changed.", "conflict": True})
+                return
             if not doc:
                 self._json(404, {"ok": False, "error": "not found"})
                 return
-            self._json(200, {"ok": True, "sketch": meta_of(doc)})
+            self._json(200, {"ok": True, "sketch": meta_of(doc), "saveToken": token})
             return
 
         m = re.match(r"^/api/sketches/(skb-[a-z0-9]{6,32})/rename$", path)
         if m and method == "POST":
-            doc = rename_sketch(m.group(1), clean_title(body.get("title")))
+            with _lock:
+                doc = rename_sketch(m.group(1), clean_title(body.get("title")))
+                token = save_token(doc["id"]) if doc else ""
             if not doc:
                 self._json(404, {"ok": False, "error": "not found"})
                 return
-            self._json(200, {"ok": True, "sketch": meta_of(doc)})
+            self._json(200, {"ok": True, "sketch": meta_of(doc), "saveToken": token})
             return
 
         m = re.match(r"^/api/sketches/(skb-[a-z0-9]{6,32})/duplicate$", path)
@@ -539,7 +649,7 @@ class Handler(BaseHTTPRequestHandler):
             if not doc:
                 self._json(404, {"ok": False, "error": "not found"})
                 return
-            self._json(200, {"ok": True, "sketch": doc})
+            self._json(200, {"ok": True, "sketch": doc, "saveToken": save_token(doc["id"])})
             return
 
         m = re.match(r"^/api/sketches/(skb-[a-z0-9]{6,32})/export$", path)

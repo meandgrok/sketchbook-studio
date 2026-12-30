@@ -43,7 +43,7 @@ const sb = {
   $: (id) => (els[id] = els[id] || el(id)),
   api: (method, url, body) => { posts.push({ method, url, body }); return Promise.resolve({ ok: true, sketch: { id: "skb-2", title: body && body.title } }); },
   adoptDoc: (d) => { sb.state.doc = d; }, refreshList: () => Promise.resolve([]), renderList() {}, writePlace() {},
-  setStatus() {}, saveNow: () => Promise.resolve(),
+  setStatus() {}, saveNow: () => Promise.resolve(), saveTracks: new Map(), storeRecovery() {},
 };
 vm.runInNewContext(["showCapTitle", "askNewSketch", "newSketch", "promptRename"].map(grab).join("\n") + "\n" + submitHandler() +
   "\nthis.askNewSketch = askNewSketch; this.newSketch = newSketch; this.onNameSubmit = onNameSubmit; this.showCapTitle = showCapTitle; this.promptRename = promptRename;", sb);

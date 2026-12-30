@@ -500,6 +500,75 @@
   var lastSaveFailed = false;
   var lastReportedDirty = null;
   var unloadSent = "";
+  var saveClient = Date.now().toString(36) + "-" + Math.random().toString(36).slice(2) + "-" + Math.random().toString(36).slice(2);
+  var writeSeq = 0;
+  var saveTracks = new Map();
+  var RECOVERY_PREFIX = "cc.skb.pending.";
+  var recoveryLockHeld = false;
+  var discardedOnExit = false;
+  var unloaded = false;
+  var failedRecovery = new Map();
+
+  function copyDoc(doc) { return JSON.parse(JSON.stringify(doc)); }
+  function recoveryKey(id) { return RECOVERY_PREFIX + saveClient + "/" + id; }
+
+  function holdRecoveryLock() {
+    if (recoveryLockHeld) return;
+    recoveryLockHeld = true;
+    try {
+      if (navigator.locks && navigator.locks.request) {
+        navigator.locks.request("cc.skb.recovery." + saveClient, function () {
+          return new Promise(function () {});
+        }).catch(function () { recoveryLockHeld = false; });
+      }
+    } catch (err) { recoveryLockHeld = false; }
+  }
+
+  function track(id) {
+    if (!saveTracks.has(id)) saveTracks.set(id, { confirmed: null, candidates: [], edit: 0, token: "", doc: null });
+    return saveTracks.get(id);
+  }
+
+  function possibleBases(t) {
+    var out = [];
+    if (t.confirmed) out.push(t.confirmed);
+    t.candidates.forEach(function (c) { out.push(c); });
+    return out;
+  }
+
+  function nextWrite(token) {
+    writeSeq++;
+    return { client: saveClient, seq: writeSeq, token: token || (saveClient + "-" + writeSeq) };
+  }
+
+  function storeRecovery(doc) {
+    if (!doc || !doc.id || discardedOnExit) return false;
+    var t = track(doc.id);
+    t.doc = doc;
+    holdRecoveryLock();
+    try {
+      localStorage.setItem(recoveryKey(doc.id), JSON.stringify({
+        client: saveClient,
+        seq: writeSeq,
+        time: Date.now(),
+        closed: unloaded,
+        token: t.token,
+        allowed: possibleBases(t).map(function (c) { return c.token; }).filter(Boolean),
+        doc: doc
+      }));
+      return true;
+    } catch (err) {
+      // An older recovery copy must not replace the newer drawing after reopening.
+      try { localStorage.removeItem(recoveryKey(doc.id)); } catch (ignore) {}
+      return false;
+    }
+  }
+
+  function clearRecovery(id) {
+    try { localStorage.removeItem(recoveryKey(id)); } catch (err) {}
+    var t = saveTracks.get(id);
+    if (t) { t.doc = null; t.token = ""; }
+  }
 
   // Rosewood reads the same unsaved-work markers as miraIDE.
   function hasUnsavedWork() { return !!(state.dirty || pendingSaves > 0); }
@@ -520,10 +589,18 @@
   function scheduleSave() {
     saveRevision++;
     state.dirty = true;
+    discardedOnExit = false;
+    var stored = false;
+    if (state.doc && state.doc.id) {
+      var t = track(state.doc.id);
+      t.edit++;
+      t.token = saveClient + "-edit-" + saveRevision;
+      stored = storeRecovery(state.doc);
+    }
     reportDriveDirty();
     setStatus("Saving…", true);
     if (saveTimer) clearTimeout(saveTimer);
-    saveTimer = setTimeout(saveNow, 800);
+    saveTimer = setTimeout(saveNow, stored ? 800 : 0);
   }
 
   function saveNow() {
@@ -536,9 +613,23 @@
     reportDriveDirty();
 
     function write() {
+      // Undo and redo replace the document object; a queued save must write the latest one.
+      if (state.doc && state.doc.id === doc.id) doc = state.doc;
       var revision = saveRevision;
+      var t = track(doc.id);
+      var edit = t.edit;
+      var meta = nextWrite();
+      var snapshot = copyDoc(doc);
+      var candidate = { token: meta.token, doc: snapshot };
+      t.candidates.push(candidate);
+      // Retain the confirmed base and recent attempts if saves repeatedly fail.
+      if (t.candidates.length > 4) t.candidates.shift();
+      if (t.doc && t.doc.id === doc.id) storeRecovery(t.doc);
       var promise;
-      try { promise = api("PUT", "/api/sketches/" + encodeURIComponent(doc.id), doc); }
+      try {
+        var body = Object.assign({}, snapshot, { _skbWrite: meta });
+        promise = api("PUT", "/api/sketches/" + encodeURIComponent(doc.id), body);
+      }
       catch (err) { promise = Promise.reject(err); }
       function finish() {
         pendingSaves--;
@@ -547,6 +638,11 @@
       return promise.then(function (res) {
         finish();
         if (res && res.ok) {
+          if (res.saveToken) candidate.token = res.saveToken;
+          t.confirmed = candidate;
+          t.candidates = [];
+          if (t.edit === edit) clearRecovery(doc.id);
+          else if (t.doc) storeRecovery(t.doc);
           lastSaveFailed = false;
           if (state.doc === doc) {
             if (revision === saveRevision) state.dirty = false;
@@ -598,6 +694,11 @@
     if (d.t === "query-dirty") {
       reportDriveDirty();
       de.post("dirty-state", { query_id: d.query_id, dirty: hasUnsavedWork(), autosave: true, title: document.title || "roseIMG", item: (state.doc && state.doc.title) || "" });
+    } else if (d.t === "discard-autosave") {
+      saveTracks.forEach(function (t, id) { clearRecovery(id); });
+      if (saveTimer) { clearTimeout(saveTimer); saveTimer = 0; }
+      discardedOnExit = true;
+      de.post("discard-autosave-done", { query_id: d.query_id });
     } else if (d.t === "flush-autosave") {
       flushAutosave().then(function (ok) {
         reportDriveDirty();
@@ -616,7 +717,7 @@
       opts.body = JSON.stringify(body);
     }
     return fetch(path, opts).then(function (r) {
-      return r.json().catch(function () { return { ok: false, error: "bad response" }; });
+      return r.json().catch(function () { return { ok: false, error: "Could not reach roseIMG. Try again when it is running." }; });
     });
   }
 
@@ -690,8 +791,18 @@
     if (id !== state.doc.id) openSketch(id);
   }
 
-  function adoptDoc(doc, fromHist) {
+  function adoptDoc(doc, fromHist, token) {
     state.doc = st.loadDoc(doc) || st.emptyDoc({ title: "Untitled" });
+    if (!fromHist && state.doc.id) {
+      var previousTrack = saveTracks.get(state.doc.id);
+      saveTracks.set(state.doc.id, {
+        confirmed: { token: token || "", doc: copyDoc(state.doc) },
+        candidates: [],
+        edit: previousTrack ? previousTrack.edit + 1 : 0,
+        token: "",
+        doc: null
+      });
+    }
     if (!fromHist) {
       hist.seed(state.doc);
     }
@@ -711,8 +822,20 @@
           if (!quiet) setStatus((res && res.error) || "Could not open");
           return;
         }
-        adoptDoc(res.sketch);
+        adoptDoc(res.sketch, false, res.saveToken);
         setStatus("");
+        if (failedRecovery.has(id)) {
+          var recovered = failedRecovery.get(id);
+          failedRecovery.delete(id);
+          state.doc = st.loadDoc(recovered.doc) || state.doc;
+          hist.seed(state.doc);
+          var rt = track(id);
+          rt.confirmed = { token: "", doc: copyDoc(res.sketch) };
+          rt.candidates = (recovered.allowed || []).map(function (token) { return { token: token, doc: copyDoc(res.sketch) }; });
+          paint();
+          scheduleSave();
+          try { localStorage.removeItem(recovered.key); } catch (err) {}
+        }
       });
     };
     if (state.dirty) return saveNow().then(go);
@@ -753,7 +876,7 @@
         paper: state.doc.paper || "plain"
       }).then(function (res) {
         if (!res || !res.ok || !res.sketch) { setStatus("Could not create"); return; }
-        adoptDoc(res.sketch);
+        adoptDoc(res.sketch, false, res.saveToken);
         refreshList();
         setStatus("New page");
       });
@@ -789,6 +912,12 @@
     api("POST", "/api/sketches/" + encodeURIComponent(id) + "/rename", { title: title }).then(function (res) {
       if (res && res.ok) {
         if (state.doc.id === id) state.doc.title = title;
+        var renamed = saveTracks.get(id);
+        if (renamed && renamed.confirmed && res.saveToken && !renamed.candidates.length) {
+          renamed.confirmed.token = res.saveToken;
+          renamed.confirmed.doc.title = title;
+          if (renamed.doc) storeRecovery(renamed.doc);
+        }
         refreshList();
         renderList();
         showCapTitle();
@@ -802,7 +931,7 @@
     var go = function () {
       return api("POST", "/api/sketches/" + encodeURIComponent(id) + "/duplicate").then(function (res) {
         if (res && res.ok && res.sketch) {
-          adoptDoc(res.sketch);
+          adoptDoc(res.sketch, false, res.saveToken);
           refreshList();
           setStatus("Duplicated");
         }
@@ -847,6 +976,7 @@
     if (job.kind === "delete") {
       api("DELETE", "/api/sketches/" + encodeURIComponent(job.id)).then(function (res) {
         if (!res || !res.ok) { setStatus("Could not delete"); return; }
+        clearRecovery(job.id);
         if (state.doc.id === job.id) {
           if (state.list.length > 1) {
             var next = state.list.filter(function (s) { return s.id !== job.id; })[0];
@@ -1865,6 +1995,101 @@
     document.documentElement.setAttribute("data-dsc-skin", theme.code || forcedTheme);
   }
 
+  function readRecoveryEntries() {
+    var entries = [];
+    try {
+      for (var i = 0; i < localStorage.length; i++) {
+        var key = localStorage.key(i);
+        if (!key || key.indexOf(RECOVERY_PREFIX) !== 0) continue;
+        try {
+          var entry = JSON.parse(localStorage.getItem(key) || "");
+          if (entry && entry.doc && entry.doc.id && entry.client !== saveClient) {
+            entry.key = key;
+            entries.push(entry);
+          }
+        } catch (err) {}
+      }
+    } catch (err) {}
+    entries.sort(function (a, b) { return (a.time || 0) - (b.time || 0); });
+    return entries;
+  }
+
+  function recoverDrawings() {
+    var entries = readRecoveryEntries();
+    if (!entries.length) return Promise.resolve();
+
+    function removeIfSame(entry) {
+      try {
+        var raw = JSON.parse(localStorage.getItem(entry.key) || "null");
+        if (raw && raw.token === entry.token && raw.time === entry.time) localStorage.removeItem(entry.key);
+      } catch (err) {}
+    }
+
+    function preserveCopy(entry) {
+      var doc = copyDoc(entry.doc);
+      var title = String(doc.title || "Untitled").slice(0, 68) + " (recovered)";
+      return api("POST", "/api/sketches", { title: title, paper: doc.paper || "plain" }).then(function (created) {
+        if (!created || !created.ok || !created.sketch) throw new Error("Could not recover drawing");
+        doc.id = created.sketch.id;
+        doc.title = title;
+        return api("PUT", "/api/sketches/" + encodeURIComponent(doc.id), doc);
+      }).then(function (res) {
+        if (!res || !res.ok) throw new Error("Could not recover drawing");
+        removeIfSame(entry);
+        setStatus("Recovered unsaved drawing as a separate page.");
+      });
+    }
+
+    function restore(entry) {
+      var id = entry.doc.id;
+      return api("GET", "/api/sketches/" + encodeURIComponent(id)).then(function (current) {
+        if (!current || !current.ok || !current.sketch) {
+          // Do not recreate a sketch that was deliberately deleted.
+          var listed = state.list.some(function (row) { return row.id === id; });
+          if (!listed && current && current.error === "not found") {
+            removeIfSame(entry);
+            return;
+          }
+          throw new Error("Could not recover drawing");
+        }
+        var body = Object.assign({}, entry.doc, {
+          _skbWrite: nextWrite(),
+          _skbRecovery: { token: entry.token, allowed: entry.allowed || [] },
+          _skbPrevious: { client: entry.client, seq: entry.seq || 0 }
+        });
+        return api("PUT", "/api/sketches/" + encodeURIComponent(id), body).then(function (res) {
+          if (res && res.ok) {
+            removeIfSame(entry);
+            return;
+          }
+          if (res && res.conflict) return preserveCopy(entry);
+          throw new Error("Could not recover drawing");
+        });
+      }).catch(function () {
+        failedRecovery.set(id, entry);
+      });
+    }
+
+    var locks = Promise.resolve(null);
+    try {
+      if (navigator.locks && navigator.locks.query) locks = navigator.locks.query().catch(function () { return null; });
+    } catch (err) {}
+    return locks.then(function (info) {
+      var held = new Set();
+      if (info && info.held) info.held.forEach(function (lock) { held.add(lock.name); });
+      var chain = Promise.resolve();
+      entries.forEach(function (entry) {
+        if (!entry.closed) {
+          if (held.has("cc.skb.recovery." + entry.client)) return;
+          // Without lock information, only restore copies left by a page that unloaded.
+          if (!info) return;
+        }
+        chain = chain.then(function () { return restore(entry); });
+      });
+      return chain.then(refreshList);
+    });
+  }
+
   function boot() {
     var q = qs();
     if (q.get("demo") === "1") {
@@ -1877,7 +2102,7 @@
     waitMindset(800).then(function () {
       mindsetApplied = !!mindset;
       return refreshList();
-    }).then(function () {
+    }).then(recoverDrawings).then(function () {
       var place = readPlace();
       if (place && place.id && state.list.some(function (s) { return s.id === place.id; })) {
         return openSketch(place.id, true);
@@ -1893,34 +2118,98 @@
   }
 
   window.addEventListener("resize", resizeCanvas);
+  function drawingDelta(base, current) {
+    var fields = {};
+    var arrays = {};
+    Object.keys(current).forEach(function (name) {
+      if (["id", "created", "modified", "strokes", "shapes", "layers"].indexOf(name) >= 0) return;
+      if (JSON.stringify(current[name]) !== JSON.stringify(base[name])) fields[name] = current[name];
+    });
+    ["strokes", "shapes", "layers"].forEach(function (name) {
+      if (!Array.isArray(current[name])) return;
+      if (!Array.isArray(base[name])) {
+        fields[name] = current[name];
+        return;
+      }
+      var a = base[name].map(function (item) { return JSON.stringify(item); });
+      var b = current[name].map(function (item) { return JSON.stringify(item); });
+      var start = 0, suffix = 0;
+      while (start < a.length && start < b.length && a[start] === b[start]) start++;
+      if (start === a.length && start === b.length) return;
+      while (suffix < a.length - start && suffix < b.length - start &&
+             a[a.length - 1 - suffix] === b[b.length - 1 - suffix]) suffix++;
+      arrays[name] = {
+        length: a.length,
+        start: start,
+        count: a.length - start - suffix,
+        items: current[name].slice(start, current[name].length - suffix)
+      };
+    });
+    return { set: fields, arrays: arrays };
+  }
+
+  function byteSize(body) { return new Blob([body]).size; }
+
   function flushOnUnload() {
+    if (discardedOnExit) return;
+    unloaded = true;
+    saveTracks.forEach(function (t) {
+      if (t.doc) storeRecovery(t.doc);
+    });
     if (!hasUnsavedWork() || !state.doc || !state.doc.id) return;
     if (saveTimer) { clearTimeout(saveTimer); saveTimer = 0; }
     var key = state.doc.id + ":" + saveRevision;
     if (unloadSent === key) return;
     unloadSent = key;
-    var path = "/api/sketches/" + encodeURIComponent(state.doc.id);
+    var doc = state.doc;
+    var path = "/api/sketches/" + encodeURIComponent(doc.id);
+    var t = track(doc.id);
     try {
-      var body = JSON.stringify(state.doc);
-      // The desk prefixes fetch and XMLHttpRequest on LAN. Keepalive requests have a 64 KB limit.
-      if (new Blob([body]).size <= 60000) {
-        fetch(path, {
-          method: "PUT",
-          headers: { "Accept": "application/json", "Content-Type": "application/json" },
-          body: body,
-          keepalive: true
-        }).catch(function () { unloadSent = ""; });
-      } else {
-        var xhr = new XMLHttpRequest();
-        xhr.open("PUT", path, false);
-        xhr.setRequestHeader("Content-Type", "application/json");
-        xhr.send(body);
+      var meta = nextWrite(t.token || "");
+      if (!t.token) {
+        t.token = meta.token;
       }
-    } catch (err) { unloadSent = ""; /* best effort */ }
+      t.doc = doc;
+      storeRecovery(doc);
+      var current = copyDoc(doc);
+      var body = JSON.stringify(Object.assign({}, current, { _skbWrite: meta }));
+      // The desk prefixes fetch and XMLHttpRequest on LAN. Keepalive requests have a 64 KB limit.
+      if (byteSize(body) > 60000) {
+        var choices = [];
+        var bases = possibleBases(t).reverse();
+        body = "";
+        for (var i = 0; i < bases.length; i++) {
+          if (!bases[i].token) continue;
+          var delta = drawingDelta(bases[i].doc, current);
+          delta.base = bases[i].token;
+          var trial = choices.concat([delta]);
+          var encoded = JSON.stringify({ _skbWrite: meta, _skbDelta: trial });
+          if (byteSize(encoded) <= 32000) {
+            choices = trial;
+            body = encoded;
+          }
+        }
+      }
+      // The synchronous browser copy restores anything too large for one unload request.
+      if (!body) return;
+      fetch(path, {
+        method: "PUT",
+        headers: { "Accept": "application/json", "Content-Type": "application/json" },
+        body: body,
+        keepalive: true
+      }).catch(function () { unloadSent = ""; });
+    } catch (err) { unloadSent = ""; /* The browser recovery copy is restored on the next open. */ }
   }
-  window.addEventListener("beforeunload", flushOnUnload);
   window.addEventListener("pagehide", flushOnUnload);
-  window.addEventListener("pageshow", function () { unloadSent = ""; });
+  window.addEventListener("pageshow", function (e) {
+    unloadSent = "";
+    if (e && e.persisted) {
+      unloaded = false;
+      recoveryLockHeld = false;
+      saveTracks.forEach(function (t) { if (t.doc) storeRecovery(t.doc); });
+      if (state.dirty && !saveTimer) saveTimer = setTimeout(saveNow, 0);
+    }
+  });
   document.addEventListener("visibilitychange", function () {
     if (document.visibilityState === "hidden" && state.dirty && saveTimer) saveNow();
   });
