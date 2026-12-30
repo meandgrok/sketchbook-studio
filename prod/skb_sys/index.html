@@ -33,11 +33,11 @@
   <div class="app rw-body" id="app">
     <aside class="shelf rw-rail" id="shelf" aria-label="Sketches and layers">
       <div class="rw-rail-top">
+        <button type="button" class="rw-rail-toggle" id="railShut" aria-controls="shelf" aria-expanded="true" data-tip="Hide sketches" data-key="Ctrl+\" aria-label="Hide sketches"><svg class="rw-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M9.5 4.5v15"/></svg></button>
         <label class="rw-rail-search">
           <svg class="rw-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10.75" cy="10.75" r="6.25"/><path d="m15.5 15.5 4.5 4.5"/></svg>
           <input type="search" id="shelfSearch" placeholder="Find a sketch" aria-label="Find a sketch" autocomplete="off" spellcheck="true">
         </label>
-        <button type="button" class="rw-rail-toggle" id="railShut" aria-controls="shelf" aria-expanded="true" data-tip="Hide sketches" data-key="Ctrl+\" aria-label="Hide sketches"><svg class="rw-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M9.5 4.5v15"/></svg></button>
       </div>
       <p class="rw-rail-section">Sketches</p>
       <ul class="sketch-list" id="sketchList"></ul>

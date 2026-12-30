@@ -306,3 +306,51 @@ button.ghost:hover { background: var(--rw-btn-hover); }
 #btnMore { background: transparent; border-color: transparent; }
 #btnMore:hover, #btnMore:focus-visible, #btnMore[aria-expanded="true"] { background: var(--rw-btn-hover); }
 #btnMore:focus-visible { outline: 2px solid var(--rw-accent-line); outline-offset: 1px; }
+
+/* ---------- Rosewood polish: one 44px standalone bar, frameless drawing area, anchored rail ---------- */
+html:root body > header.dex-shell.rw-win-bar[data-rw-standalone-header] {
+  height: 44px; min-height: 44px; max-height: 44px; box-sizing: border-box;
+}
+html body #app.rw-body { height: calc(100% - 44px); }
+html[data-rw-framed="true"] body #app.rw-body,
+html[data-rosewood-hosted="true"] body #app.rw-body { height: 100%; }
+
+html body #app.rw-body > .stage.rw-canvas {
+  padding: 0; margin: 0; overflow: hidden;
+}
+html body #app.rw-body > .stage.rw-canvas > .rw-canvas-head {
+  flex: 0 0 auto; align-items: center; gap: 12px;
+  margin: 0; padding: 10px 14px;
+  border: 0; background: transparent;
+}
+html body #app.rw-body > .stage.rw-canvas > .rw-canvas-head .rw-crumb { margin: 0 0 2px; }
+html body #app.rw-body > .stage.rw-canvas > .paper-wrap {
+  margin: 0; border-radius: 0; box-shadow: none;
+}
+
+/* The same toggle sits at the left of the rail whether the sketches are open or closed. */
+html body #app #shelf.rw-rail > .rw-rail-top {
+  padding-left: 9px; box-sizing: border-box;
+}
+html body #app #shelf #railShut { flex: 0 0 30px; width: 30px; box-sizing: border-box; }
+html body #app.rw-body.is-rail-shut { display: grid; grid-template-columns: 48px minmax(0, 1fr); }
+html body #app.rw-body.is-rail-shut > #shelf.rw-rail {
+  display: flex; width: auto; min-width: 0;
+  background: var(--rw-panel); border-right: 1px solid var(--rw-soft);
+}
+html body #app.is-rail-shut > #shelf > :not(.rw-rail-top),
+html body #app.is-rail-shut > #shelf .rw-rail-search,
+html body #railOpen { display: none !important; }
+
+@media (max-width: 760px) {
+  html body #app.rw-body > .stage.rw-canvas > .rw-canvas-head {
+    padding: 8px 10px; gap: 6px;
+  }
+}
+
+dialog #rwMenu { text-align: left; }
+.rw-menu button { box-sizing: border-box; }
+
+html body #app #shelf.rw-rail > .rw-rail-top {
+  min-height: 56px; box-sizing: border-box; flex: 0 0 auto;
+}

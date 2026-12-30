@@ -105,7 +105,7 @@ def check(label, m, two_rows):
 def set_rail(pg, shut):
     is_shut = pg.evaluate("document.querySelector('.app').classList.contains('is-rail-shut')")
     if is_shut != shut:
-        pg.click("#railShut" if shut else "#railOpen")
+        pg.click("#railShut")
         pg.wait_for_timeout(400)
 
 

@@ -494,8 +494,33 @@
     ctx.restore();
   }
 
+  var saveRevision = 0;
+  var pendingSaves = 0;
+  var saveChain = Promise.resolve();
+  var lastSaveFailed = false;
+  var lastReportedDirty = null;
+  var unloadSent = "";
+
+  // Rosewood reads the same unsaved-work markers as miraIDE.
+  function hasUnsavedWork() { return !!(state.dirty || pendingSaves > 0); }
+  function reportDriveDirty() {
+    var dirty = hasUnsavedWork();
+    document.documentElement.dataset.dirty = dirty ? "true" : "false";
+    document.documentElement.dataset.autosave = "true";
+    window.__rosewoodDirty = dirty;
+    if (lastReportedDirty !== dirty) {
+      lastReportedDirty = dirty;
+      var de = window.__DESK_EMBED;
+      if (de && typeof de.post === "function") {
+        try { de.post("dirty", { dirty: dirty, title: document.title || "roseIMG", item: (state.doc && state.doc.title) || "" }); } catch (err) {}
+      }
+    }
+  }
+
   function scheduleSave() {
+    saveRevision++;
     state.dirty = true;
+    reportDriveDirty();
     setStatus("Saving…", true);
     if (saveTimer) clearTimeout(saveTimer);
     saveTimer = setTimeout(saveNow, 800);
@@ -504,25 +529,85 @@
   function saveNow() {
     if (saveTimer) { clearTimeout(saveTimer); saveTimer = 0; }
     if (!state.doc || !state.doc.id) return Promise.resolve();
-    state.doc.modified = st.nowIso();
+    var doc = state.doc;
+    doc.modified = st.nowIso();
+    pendingSaves++;
     state.saving = true;
-    return api("PUT", "/api/sketches/" + encodeURIComponent(state.doc.id), state.doc).then(function (res) {
-      state.saving = false;
-      if (res && res.ok) {
-        state.dirty = false;
-        if (res.sketch) {
-          state.doc.title = res.sketch.title || state.doc.title;
-          state.doc.modified = res.sketch.modified || state.doc.modified;
+    reportDriveDirty();
+
+    function write() {
+      var revision = saveRevision;
+      var promise;
+      try { promise = api("PUT", "/api/sketches/" + encodeURIComponent(doc.id), doc); }
+      catch (err) { promise = Promise.reject(err); }
+      function finish() {
+        pendingSaves--;
+        state.saving = pendingSaves > 0;
+      }
+      return promise.then(function (res) {
+        finish();
+        if (res && res.ok) {
+          lastSaveFailed = false;
+          if (state.doc === doc) {
+            if (revision === saveRevision) state.dirty = false;
+            if (res.sketch) {
+              state.doc.title = res.sketch.title || state.doc.title;
+              state.doc.modified = res.sketch.modified || state.doc.modified;
+            }
+            setStatus(state.dirty ? "Saving…" : "Saved", state.dirty);
+          }
+          reportDriveDirty();
+          refreshList();
+          writePlace();
+        } else {
+          lastSaveFailed = true;
+          reportDriveDirty();
+          setStatus((res && res.error) || "Save failed", true);
         }
-        setStatus("Saved");
-        refreshList();
-        writePlace();
-      } else setStatus((res && res.error) || "Save failed", true);
-    }).catch(function (err) {
-      state.saving = false;
-      setStatus("Save failed", true);
-    });
+      }, function () {
+        finish();
+        lastSaveFailed = true;
+        reportDriveDirty();
+        setStatus("Save failed", true);
+      });
+    }
+    // Keep writes in order so an older snapshot cannot replace a newer stroke.
+    var next = pendingSaves === 1 ? write() : saveChain.then(write, write);
+    saveChain = next.catch(function () {});
+    return next;
   }
+
+  function flushAutosave() {
+    function step(attempt) {
+      if (attempt > 10) return Promise.resolve(false);
+      if (pendingSaves) return saveChain.then(function () { return step(attempt + 1); });
+      if (!state.dirty) return Promise.resolve(true);
+      return saveNow().then(function () {
+        if (lastSaveFailed) return false;
+        return step(attempt + 1);
+      });
+    }
+    return step(0);
+  }
+
+  window.addEventListener("message", function (e) {
+    var de = window.__DESK_EMBED;
+    var d = e && e.data;
+    if (!de || !d || typeof d !== "object" || d.desk !== "cc.srf") return;
+    if (e.source !== window.parent || e.origin !== de.desk) return;
+    if (d.t === "query-dirty") {
+      reportDriveDirty();
+      de.post("dirty-state", { query_id: d.query_id, dirty: hasUnsavedWork(), autosave: true, title: document.title || "roseIMG", item: (state.doc && state.doc.title) || "" });
+    } else if (d.t === "flush-autosave") {
+      flushAutosave().then(function (ok) {
+        reportDriveDirty();
+        de.post("flush-autosave-done", { query_id: d.query_id, dirty: !ok || hasUnsavedWork() });
+      }, function () {
+        de.post("flush-autosave-done", { query_id: d.query_id, dirty: true });
+      });
+    }
+  });
+  reportDriveDirty();
 
   function api(method, path, body) {
     var opts = { method: method, headers: { "Accept": "application/json" } };
@@ -611,6 +696,8 @@
       hist.seed(state.doc);
     }
     state.dirty = false;
+    saveRevision++;
+    reportDriveDirty();
     renderList();
     paint();
     writePlace();
@@ -1806,13 +1893,36 @@
   }
 
   window.addEventListener("resize", resizeCanvas);
-  window.addEventListener("beforeunload", function () {
-    if (state.dirty) {
-      try {
-        navigator.sendBeacon("/api/sketches/" + encodeURIComponent(state.doc.id),
-          new Blob([JSON.stringify(state.doc)], { type: "application/json" }));
-      } catch (err) { /* best effort */ }
-    }
+  function flushOnUnload() {
+    if (!hasUnsavedWork() || !state.doc || !state.doc.id) return;
+    if (saveTimer) { clearTimeout(saveTimer); saveTimer = 0; }
+    var key = state.doc.id + ":" + saveRevision;
+    if (unloadSent === key) return;
+    unloadSent = key;
+    var path = "/api/sketches/" + encodeURIComponent(state.doc.id);
+    try {
+      var body = JSON.stringify(state.doc);
+      // The desk prefixes fetch and XMLHttpRequest on LAN. Keepalive requests have a 64 KB limit.
+      if (new Blob([body]).size <= 60000) {
+        fetch(path, {
+          method: "PUT",
+          headers: { "Accept": "application/json", "Content-Type": "application/json" },
+          body: body,
+          keepalive: true
+        }).catch(function () { unloadSent = ""; });
+      } else {
+        var xhr = new XMLHttpRequest();
+        xhr.open("PUT", path, false);
+        xhr.setRequestHeader("Content-Type", "application/json");
+        xhr.send(body);
+      }
+    } catch (err) { unloadSent = ""; /* best effort */ }
+  }
+  window.addEventListener("beforeunload", flushOnUnload);
+  window.addEventListener("pagehide", flushOnUnload);
+  window.addEventListener("pageshow", function () { unloadSent = ""; });
+  document.addEventListener("visibilitychange", function () {
+    if (document.visibilityState === "hidden" && state.dirty && saveTimer) saveNow();
   });
 
   $("stabilize").value = String(Math.round(state.stabilize * 100));
@@ -1923,7 +2033,8 @@
     railShut = !!shut;
     $("app").classList.toggle("is-rail-shut", railShut);
     $("railShut").setAttribute("aria-expanded", railShut ? "false" : "true");
-    $("railOpen").hidden = !railShut;
+    RW.setTip($("railShut"), railShut ? "Show sketches" : "Hide sketches");
+    $("railOpen").hidden = true;
     $("railOpen").setAttribute("aria-expanded", railShut ? "false" : "true");
     try { localStorage.setItem("cc.skb.rail", railShut ? "shut" : "open"); } catch (err) {}
     resizeCanvas();
@@ -2120,9 +2231,11 @@
   /* ---------- menus ---------- */
   var menuEl = $("rwMenu");
   var menuOwner = null;
+  var menuHome = menuEl.parentNode;
   function closeMenu() {
     if (menuEl.hidden) return;
     menuEl.hidden = true;
+    if (menuEl.parentNode !== menuHome) menuHome.appendChild(menuEl);
     if (menuOwner) menuOwner.setAttribute("aria-expanded", "false");
     menuOwner = null;
   }
@@ -2165,6 +2278,9 @@
       menuEl.appendChild(b);
     });
     while (menuEl.lastElementChild && menuEl.lastElementChild.classList.contains("rw-menu-sep")) menuEl.lastElementChild.remove();
+    // A modal dialog makes everything outside it inert and sits in the top layer.
+    var container = kind === "export" ? $("exportDlg") : menuHome;
+    if (menuEl.parentNode !== container) container.appendChild(menuEl);
     menuEl.hidden = false;
     var r = menuEl.getBoundingClientRect();
     var left = Math.max(6, Math.min(x, window.innerWidth - r.width - 6));
@@ -2227,6 +2343,37 @@
     var row = t.closest && t.closest("#sketchList li");
     var layer = t.closest && t.closest("#layerList li");
     e.preventDefault();
+    var exported = t.closest && t.closest("#exportList li");
+    if (exported) {
+      var link = exported.querySelector("a[href]");
+      if (!link || !link.getAttribute("href")) { closeMenu(); return; }
+      var filename = link.getAttribute("download") || link.textContent || "";
+      var clipboard = navigator.clipboard;
+      openMenu([
+        { label: "Download", icon: "export", run: function () { link.click(); } },
+        /\.png$/i.test(filename) && clipboard && clipboard.write && window.ClipboardItem ? {
+          label: "Copy PNG", icon: "image", run: function () {
+            try {
+              var blob = fetch(link.href).then(function (res) {
+                if (!res.ok) throw new Error("Could not read export");
+                return res.blob();
+              }).then(function (data) { return new Blob([data], { type: "image/png" }); });
+              clipboard.write([new ClipboardItem({ "image/png": blob })]).then(function () {
+                setStatus("Copied PNG");
+              }).catch(function () { setStatus("Copy failed"); });
+            } catch (err) { setStatus("Copy failed"); }
+          }
+        } : null,
+        filename && clipboard && clipboard.writeText ? {
+          label: "Copy name", icon: "copy", run: function () {
+            clipboard.writeText(filename).then(function () {
+              setStatus("Copied name");
+            }).catch(function () { setStatus("Copy failed"); });
+          }
+        } : null
+      ], e.clientX, e.clientY, null, "export");
+      return;
+    }
     if (row) {
       var id = row.dataset.id;
       openMenu([
@@ -2275,8 +2422,18 @@
     openMenu([{ label: "Restart ROM", icon: "reset", run: function () { location.reload(); } }], r.left, r.bottom + 6, $("cartBtn"));
   });
 
+  $("exportDlg").addEventListener("close", function () {
+    if (menuEl.parentNode === $("exportDlg")) closeMenu();
+  });
+  $("exportList").addEventListener("scroll", function () {
+    if (menuEl.parentNode === $("exportDlg")) closeMenu();
+  });
+
   window.addEventListener("keydown", function (e) {
-    if (e.key === "Escape" && !menuEl.hidden) { e.stopPropagation(); closeMenu(); return; }
+    if (e.key === "Escape" && !menuEl.hidden) {
+      if (menuEl.parentNode === $("exportDlg")) e.preventDefault();
+      e.stopPropagation(); closeMenu(); return;
+    }
     if (typingTarget(e.target)) return;
     if (e.key === "F2") { e.preventDefault(); promptRename(state.doc.id); }
   }, true);
