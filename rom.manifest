@@ -14,5 +14,6 @@
   "description": "A pocket sketchbook. One good pen with pressure and smoothing, themed paper and ink, SVG and PNG export. This computer only.",
   "producer_id": "cc",
   "producer": "CC",
-  "producer_chip": "cc"
+  "producer_chip": "cc",
+  "version": "0.1.5"
 }

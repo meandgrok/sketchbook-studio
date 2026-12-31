@@ -54,10 +54,18 @@ To see a sample page without saving anything, open
 
 Set `SKB_PORT` to use a port other than 43251.
 
+## Colors from clrCAT
+
+Open **clrCAT** above the drawing to see your filed colors and every palette pack in clrCAT.
+roseIMG reads them directly from the installed clrCAT, even when clrCAT is closed, and never
+changes them. **Custom color** and **Free pick** still choose any color. Without clrCAT, the
+plain color controls remain and a quiet hint says to get clrCAT from the Store.
+
 ### Tests
 
 ```
 python tests/test_server.py
+python tests/test_clrcat.py
 node tests/test_freehand.js
 node tests/test_stroke.js
 node tests/test_shapes.js

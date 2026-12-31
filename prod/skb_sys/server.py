@@ -436,6 +436,18 @@ def origin_ok(handler: BaseHTTPRequestHandler) -> bool:
     return host in ("127.0.0.1", "localhost", "::1")
 
 
+def read_clrcat() -> dict[str, Any]:
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("skb_clrcat", str(SYS / "clrcat.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    try:
+        return mod.catalogs(ROOT)
+    except OSError:
+        return {"ok": False, "installed": True, "catalogs": [],
+                "message": "clrCAT's colors can't be read right now."}
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "SKETCHBOOK/1"
 
@@ -500,6 +512,18 @@ class Handler(BaseHTTPRequestHandler):
 
         if path in ("/api/health", "/health"):
             self._json(200, {"ok": True, "sku": SKU, "port": PORT, "bind": HOST})
+            return
+        if path == "/api/clrcat":
+            host = (self.headers.get("Host") or "").lower()
+            try:
+                local = urllib.parse.urlparse("//" + host).hostname in ("127.0.0.1", "localhost", "::1")
+            except ValueError:
+                local = False
+            site = (self.headers.get("Sec-Fetch-Site") or "").lower()
+            if not local or not origin_ok(self) or site in ("cross-site", "same-site"):
+                self._forbid()
+                return
+            self._json(200, read_clrcat())
             return
         if path == "/api/sketches":
             self._json(200, {"ok": True, "sketches": list_sketches()})

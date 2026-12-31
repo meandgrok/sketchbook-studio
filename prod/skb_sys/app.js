@@ -2247,6 +2247,7 @@
     document.querySelectorAll("#swatches .swatch").forEach(function (b) {
       b.classList.toggle("on", !!state.color && b.dataset.color === state.color);
     });
+    syncClr();
     $("customColor").closest(".custom-color").classList.toggle("on", !!state.color && !SWATCHES.some(function (s) { return s.color === state.color; }));
     var zl = $("btnZoomReset");
     if (zl) zl.textContent = Math.round(view.scale * 100) + "%";
@@ -2286,6 +2287,139 @@
   $("btnFaint").addEventListener("click", function () { state.color = ""; syncToolButtons(); });
   $("btnAccent").addEventListener("click", function () { state.color = ""; syncToolButtons(); });
   $("customColor").addEventListener("input", function () { setColor($("customColor").value); });
+
+  /* ---------- clrCAT catalogs (read-only) ---------- */
+  var clrData = null, clrStamp = "", clrLoading = false, clrAgain = false;
+  var clrAlphaApplied = false;
+
+  function syncClr() {
+    document.querySelectorAll("#clrCatalogs .clr-swatch").forEach(function (b) {
+      var on = !!state.color && b.dataset.color.slice(0, 7) === state.color;
+      b.classList.toggle("on", on);
+      b.setAttribute("aria-pressed", on ? "true" : "false");
+    });
+    if (state.color) $("clrFree").value = state.color;
+  }
+
+  function renderClr() {
+    var d = clrData || {};
+    var stamp = JSON.stringify(d);
+    if (stamp === clrStamp) return;
+    clrStamp = stamp;
+    $("clrHint").hidden = !(d.installed === false);
+    var msg = d.message || (d.installed === false ? "Get clrCAT from the Store" : "");
+    $("clrMessage").textContent = msg;
+    $("clrMessage").hidden = !msg;
+    var box = $("clrCatalogs");
+    var focused = document.activeElement && box.contains(document.activeElement) ? document.activeElement.dataset.key : "";
+    box.textContent = "";
+    (d.catalogs || []).forEach(function (cat, ci) {
+      var row = document.createElement("div");
+      row.className = "clr-catalog";
+      var h = document.createElement("h3");
+      h.textContent = cat.name;
+      row.appendChild(h);
+      var list = document.createElement("div");
+      list.className = "clr-swatches";
+      if (!cat.colors.length) {
+        var empty = document.createElement("span");
+        empty.className = "clr-empty";
+        empty.textContent = cat.id === "filed" ? "No colors filed yet." : "No colors in this catalog.";
+        list.appendChild(empty);
+      }
+      cat.colors.forEach(function (c, i) {
+        var base = st.cleanColor(c.hex.slice(0, 7));
+        if (!base) return;
+        var b = document.createElement("button");
+        var alpha = c.hex.length === 9 ? parseInt(c.hex.slice(7), 16) : 255;
+        var label = c.name + " · " + c.hex.toUpperCase();
+        b.type = "button";
+        b.className = "clr-swatch";
+        b.dataset.color = alpha === 255 ? base : c.hex;
+        b.dataset.key = ci + ":" + i;
+        b.style.setProperty("--sw", c.hex);
+        b.setAttribute("data-tip", label);
+        b.setAttribute("aria-label", label);
+        b.addEventListener("click", function () {
+          setColor(base);
+          if (alpha !== 255) {
+            state.opacity = Math.max(0.05, Math.min(1, alpha / 255));
+          } else if (clrAlphaApplied) {
+            state.opacity = null;
+          }
+          clrAlphaApplied = alpha !== 255;
+          $("customColor").value = base;
+          syncBrushBar();
+        });
+        list.appendChild(b);
+      });
+      row.appendChild(list);
+      box.appendChild(row);
+    });
+    syncClr();
+    if (focused) {
+      box.querySelectorAll(".clr-swatch").forEach(function (b) {
+        if (b.dataset.key === focused) b.focus({ preventScroll: true });
+      });
+    }
+  }
+
+  function loadClr() {
+    if (clrLoading) { clrAgain = true; return; }
+    clrLoading = true;
+    fetch("/api/clrcat", { cache: "no-store" })
+      .then(function (r) { if (!r.ok) throw new Error("clrCAT"); return r.json(); })
+      .then(function (d) { clrData = d; renderClr(); })
+      .catch(function () {
+        clrData = { installed: clrData ? clrData.installed : true, catalogs: [],
+                    message: "clrCAT's colors can't be read right now." };
+        renderClr();
+      })
+      .then(function () {
+        clrLoading = false;
+        if (clrAgain) { clrAgain = false; loadClr(); }
+      });
+  }
+
+  function setClrOpen(open) {
+    $("clrHint").classList.toggle("clr-hint-open", open);
+    $("clrPanel").hidden = !open;
+    $("btnClr").setAttribute("aria-expanded", open ? "true" : "false");
+    $("clrToggleSign").textContent = open ? "−" : "+";
+    if (open) loadClr();
+  }
+
+  $("btnClr").addEventListener("click", function () { setClrOpen($("clrPanel").hidden); });
+  $("clrFree").addEventListener("input", function () {
+    setColor($("clrFree").value);
+    $("customColor").value = $("clrFree").value;
+  });
+  $("brushOpacity").addEventListener("input", function () { clrAlphaApplied = false; });
+  window.addEventListener("keydown", function (e) {
+    if (e.key === "Escape" && !$("clrPanel").hidden && !document.querySelector("dialog[open]")) {
+      if (!$("rwMenu").hidden) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      setClrOpen(false);
+      $("btnClr").focus({ preventScroll: true });
+    }
+  }, true);
+  // Let keyboard users activate these controls with Enter; the canvas also listens for Enter.
+  ["btnClr", "clrPanel"].forEach(function (id) {
+    $(id).addEventListener("keydown", function (e) {
+      if (e.key === "Enter" && (e.target.tagName === "BUTTON")) {
+        e.preventDefault();
+        e.stopPropagation();
+        e.target.click();
+      }
+    });
+  });
+  window.addEventListener("focus", loadClr);
+  document.addEventListener("visibilitychange", function () { if (!document.hidden) loadClr(); });
+  setInterval(function () {
+    if (!document.hidden && (!$("clrPanel").hidden || (clrData && clrData.installed === false))) loadClr();
+  }, 2000);
+  loadClr();
 
   function pickColorAt(clientX, clientY) {
     try {

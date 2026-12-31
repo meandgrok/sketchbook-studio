@@ -354,3 +354,57 @@ dialog #rwMenu { text-align: left; }
 html body #app #shelf.rw-rail > .rw-rail-top {
   min-height: 56px; box-sizing: border-box; flex: 0 0 auto;
 }
+
+/* clrCAT catalogs open inline above the paper and push it down. */
+.clr-hint { color: var(--rw-mute); font-size: 12px; margin-right: 4px; }
+button.tool.clr-toggle {
+  height: 32px; padding: 0 11px; border-radius: 999px;
+  border: 1px solid var(--rw-cta-edge); background: transparent;
+  color: var(--rw-ink); font-size: 12px; white-space: nowrap;
+}
+button.tool.clr-toggle[aria-expanded="true"] { background: var(--rw-select); }
+button.tool.clr-toggle .rw-ic { width: 15px; height: 15px; }
+button.tool.clr-toggle:focus-visible { outline: 2px solid var(--rw-accent-line); outline-offset: 1px; }
+.clr-panel {
+  flex: 0 0 auto; max-height: 42%; min-height: 0; display: flex; flex-direction: column;
+  margin: 0 14px 10px; padding: 10px 12px; border-radius: 12px;
+  background: var(--rw-panel); color: var(--rw-ink); border: 1px solid var(--rw-soft);
+}
+.clr-panel-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; }
+.clr-panel-head h2 { margin: 0; font-size: 13px; font-weight: 650; }
+.clr-free { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; cursor: pointer; }
+.clr-free input { width: 26px; height: 24px; padding: 0; border: 1px solid var(--rw-btn-edge); border-radius: 6px; background: var(--rw-field); cursor: pointer; }
+.clr-message { margin: 0 0 6px; color: var(--rw-mute); font-size: 12px; }
+.clr-catalogs { min-height: 0; overflow-y: auto; overflow-x: hidden; }
+.clr-catalog { display: grid; grid-template-columns: 112px minmax(0, 1fr); gap: 8px; align-items: start; padding: 4px 0; }
+.clr-catalog + .clr-catalog { border-top: 1px solid var(--rw-soft); }
+.clr-catalog h3 { margin: 3px 0 0; font-size: 12px; font-weight: 550; color: var(--rw-ink); overflow-wrap: anywhere; }
+.clr-swatches { display: flex; flex-wrap: wrap; gap: 6px; padding: 3px; }
+.clr-swatch {
+  width: 22px; height: 22px; padding: 0; border-radius: 6px; cursor: pointer;
+  border: 1px solid var(--rw-btn-edge);
+  background: linear-gradient(var(--sw), var(--sw)),
+    repeating-conic-gradient(var(--rw-mute) 0% 25%, var(--rw-panel) 0% 50%) 0 0 / 8px 8px;
+}
+.clr-swatch:hover { box-shadow: 0 0 0 2px var(--rw-mute); }
+.clr-swatch.on, .clr-swatch:focus-visible { outline: 2px solid var(--rw-accent-line); outline-offset: 1px; }
+.clr-empty { color: var(--rw-mute); font-size: 12px; line-height: 22px; }
+@media (max-width: 760px) {
+  .clr-catalog { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  html body #app .rw-canvas-head { flex-wrap: wrap; }
+  .canvas-actions { flex-wrap: wrap; }
+}
+
+.clr-hint.clr-hint-open { display: none; }
+.clr-swatch { border-color: color-mix(in srgb, var(--rw-mute) 65%, transparent); }
+/* While clrCAT is open, lay the tools across the top so every tool stays reachable. */
+#clrPanel:not([hidden]) + .paper-wrap .tool-dock {
+  width: max-content;
+  left: 10px; top: 8px; transform: none; padding: 3px; max-width: calc(100% - 20px);
+}
+#clrPanel:not([hidden]) + .paper-wrap .tool-dock .tool-group.vertical {
+  flex-direction: row; flex-wrap: wrap; gap: 1px;
+}
+#clrPanel:not([hidden]) + .paper-wrap .tool-dock button.tool { width: 30px; min-width: 30px; height: 30px; padding: 0; }
+#clrPanel:not([hidden]) + .paper-wrap .tool-dock .dock-sep { width: 1px; height: 20px; margin: 0 3px; }
+.clr-panel { max-height: min(42%, 300px); }

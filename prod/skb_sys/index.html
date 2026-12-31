@@ -61,10 +61,24 @@
           <h1 class="rw-title" id="pageTitle">Untitled</h1>
         </div>
         <div class="canvas-actions">
+          <span class="clr-hint" id="clrHint" hidden>Get clrCAT from the Store</span>
+          <button type="button" class="tool clr-toggle" id="btnClr" aria-expanded="false" aria-controls="clrPanel" data-tip="clrCAT colors"><span id="clrToggleSign" aria-hidden="true">+</span><span>clrCAT</span></button>
           <button type="button" class="rw-btn-primary" id="btnExport" data-tip="Export SVG or PNG">Export</button>
           <button type="button" class="rw-overflow-btn" id="btnMore" aria-haspopup="menu" aria-expanded="false" data-tip="More" aria-label="More"><svg class="rw-ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="5.5" cy="12" r="1.6" fill="currentColor"/><circle cx="12" cy="12" r="1.6" fill="currentColor"/><circle cx="18.5" cy="12" r="1.6" fill="currentColor"/></svg></button>
         </div>
       </div>
+
+      <section class="clr-panel" id="clrPanel" aria-label="clrCAT colors" hidden>
+        <div class="clr-panel-head">
+          <h2>clrCAT</h2>
+          <label class="clr-free">
+            <input type="color" id="clrFree" value="#b5686a" aria-label="Free color pick">
+            <span>Free pick</span>
+          </label>
+        </div>
+        <p class="clr-message" id="clrMessage" role="status" hidden></p>
+        <div class="clr-catalogs" id="clrCatalogs"></div>
+      </section>
 
       <div class="paper-wrap" id="paperWrap">
         <canvas id="paper" width="1200" height="800" aria-label="Sketch paper"></canvas>
